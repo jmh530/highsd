@@ -112,7 +112,7 @@ positive semidefinite Hessian in lower-triangular CSC. See the
 
 | Platform | D compilers tested | HighsInt |
 | --- | --- | --- |
-| Windows x64, MSVC linker 14.44 | DMD 2.114.0 | 32 and 64 bits |
+| Windows x64, MSVC linker 14.44 | DMD 2.112.0, 2.113.0 and 2.114.0, LDC 1.43.0 | 32 and 64 bits |
 | Windows x64, MSVC linker 14.35 | DMD 2.112.0 and 2.113.0, LDC 1.43.0 | 32 and 64 bits |
 | Ubuntu 22.04 x86-64 under WSL2 | DMD 2.112.0 and 2.114.0, LDC 1.43.0 | 32 and 64 bits |
 

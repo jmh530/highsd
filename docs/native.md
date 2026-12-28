@@ -10,8 +10,8 @@ with `--force` when changing headers, integer width or linker.
 ## Windows x64 (PowerShell)
 
 Use Visual Studio 2022 with the C++ workload and CMake 3.19 or newer.
-For DMD 2.114.0 use the MSVC 14.44 x64 linker. See [debug symbols](#debug-symbols)
-if an older toolset is selected.
+DMD 2.114.0 and LDC 1.43.0 both find the installed MSVC 14.44 x64 linker
+automatically. See [debug symbols](#debug-symbols) if an older toolset is selected.
 
 Run from the highsd checkout. Adjust the three paths for your machine.
 
@@ -32,7 +32,8 @@ cmake --install $build --config Release
 The [CMake hook](../tools/windows-c-api.cmake) creates a dedicated C API
 installation. Upstream enables [automatic DLL exports](https://cmake.org/cmake/help/latest/prop_tgt/WINDOWS_EXPORT_ALL_SYMBOLS.html)
 on MSVC, which can pull in duplicate CRT definitions such as `printf` and
-cause LNK2005 in LDC applications. The hook disables that target property
+cause LNK2005 in LDC applications. This also occurs with MSVC 14.44 in
+both debug and release builds. The hook disables that target property
 and derives the export list from the 183 public C functions in the release
 header. The resulting DLL and import library omit C++ and CRT symbols.
 Keep a separate upstream installation if you also need the C++ interface.
@@ -52,10 +53,13 @@ dub run --root=tests/consumer --compiler=ldc2 --skip-registry=all
 ### Debug symbols
 
 DMD 2.114.0 with MSVC 14.35.32215 can crash in `mspdbcore.dll` during
-debug linking, even for an empty D program. The consumer passed with
-Microsoft linker 14.44.35230 and full PDBs. If DMD still detects an older
-linker, open an x64 Developer PowerShell for the newer toolset, verify
-the version, then point DMD at its linker for the current session.
+debug linking, even for an empty D program. Update the Visual Studio 2022
+C++ toolset and open a fresh shell to clear any session overrides in
+`LINKCMD64` or `_LINK_`. With linker 14.44.35230 the consumer builds
+with source lines for both the application and the library in its PDB.
+
+If DMD still selects an older linker, open an x64 Developer PowerShell
+for the newer toolset and select its linker for the current session.
 
 ```powershell
 $linker = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe'
@@ -63,7 +67,6 @@ $linker = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe'
 $env:LINKCMD64 = $linker
 ```
 
-Use a fresh shell if you previously disabled debug symbols through `_LINK_`.
 With MSVC 14.35, DMD 2.112.0, DMD 2.113.0 and LDC 1.43.0 also passed.
 The consumer intentionally calls the CRT alongside HiGHS to catch duplicate
 symbols in both debug and release builds.
