@@ -74,7 +74,7 @@ omits the C++ interface.
 
 #### Rechecking the workaround on HiGHS upgrades
 
-Commit `dd4adbd` added the Windows library order to fix duplicate stdio
+Commit `3da25ab` added the Windows library order to fix duplicate stdio
 definitions with the stock HiGHS 1.16.1 build, including on MSVC 14.44.
 When updating HiGHS, check the **stock DLL** in Developer PowerShell.
 The optional CMake hook hides the upstream exports under investigation.

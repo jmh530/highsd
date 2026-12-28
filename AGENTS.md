@@ -19,7 +19,8 @@
   installed header, native copy and status behavior, the optional export
   hook and the [Windows link workaround](docs/native.md#rechecking-the-workaround-on-highs-upgrades).
 - Review staged paths and test before committing. Follow the recent commit
-  style and include an accurate `AI-Assisted-By` trailer for assisted work.
+  style and include `AI-Assisted-By: Codex (GPT-6.3 Astra High)` as a trailer
+  on every highsd commit.
 
 ## GitHub workflow
 
