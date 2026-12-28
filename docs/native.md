@@ -1,11 +1,21 @@
-# Building HiGHS
+# Installing HiGHS for highsd
+
+[Windows x64](#windows-x64-powershell) · [Linux x86-64](#linux-x86-64) ·
+[Troubleshooting](#troubleshooting) · [First solve](../README.md#a-first-solve)
+
+DUB builds the D wrapper. Install the HiGHS shared library separately
+and keep its development headers available when compiling D code.
+The example commands use DMD on Windows and LDC on Linux. Substitute
+`--compiler=dmd` or `--compiler=ldc2` to match your installation.
 
 Use headers, the import or link library and the shared library from the same
 [HiGHS 1.16.1](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.16.1) installation.
 Unpack the release outside the checkout. Use an absolute installation prefix
-without spaces for the ImportC preprocessor. Use a separate build directory
-and prefix for `-DHIGHSINT64=ON`. Rebuild D code and downstream applications
-with `--force` when changing headers, integer width or linker.
+without spaces for the ImportC preprocessor. The commands below select
+32-bit indices on a 64-bit machine. For 64-bit indices change
+`-DHIGHSINT64=OFF` to `-DHIGHSINT64=ON` and use a separate build directory
+and prefix. Rebuild D code and downstream applications with `--force`
+when changing headers, integer width or linker.
 
 ## Windows x64 (PowerShell)
 
@@ -40,8 +50,10 @@ $env:HIGHS_LIB_DIR = "$prefix\lib"
 $env:PATH = "$prefix\bin;$env:PATH"
 dub test --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --compiler=dmd --skip-registry=all
-dub run --root=tests/consumer --compiler=ldc2 --skip-registry=all
 ```
+
+The consumer prints `HiGHS 1.16.1 / 32-bit HighsInt` for the default
+build. With that check complete you can [run the example](../README.md#a-first-solve).
 
 ### Windows import library
 
@@ -105,40 +117,62 @@ with the C API DLL.
 
 ## Linux x86-64
 
-Run from the extracted HiGHS source directory, then return to the highsd
-checkout for the DUB commands.
+Install a C++ toolchain and CMake. If you already have HiGHS 1.16.1 with
+its development headers, skip the build. Otherwise run these commands
+from the extracted HiGHS source directory.
 
 ```sh
 prefix=/absolute/path/to/prefix
 cmake -S . -B build -DCMAKE_INSTALL_PREFIX="$prefix" \
-    -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DHIGHSINT64=OFF \
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=ON -DHIGHSINT64=OFF \
     -DBUILD_SHARED_EXTRAS_LIB=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
     -DBUILD_CXX_EXE=OFF -DHIPO=OFF -DZLIB=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
 cmake --build build --config Release --parallel 4
 cmake --install build --config Release
 ```
 
+Return to the highsd checkout. Set the paths in each new shell, replacing
+the example prefix with your installation directory. If the library
+is in `lib64`, use that directory in both library paths.
+
 ```sh
+prefix=/absolute/path/to/prefix
 export HIGHS_INCLUDE_DIR="$prefix/include/highs"
-export LIBRARY_PATH="$prefix/lib:${LIBRARY_PATH:-}"
-export LD_LIBRARY_PATH="$prefix/lib:${LD_LIBRARY_PATH:-}"
+export LIBRARY_PATH="$prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 dub test --compiler=ldc2 --skip-registry=all
+dub run --root=tests/consumer --compiler=ldc2 --skip-registry=all
 ```
 
-With pkg-config, select the matching installation before running DUB.
-The upstream includedir already includes the final `highs` directory.
-Check that both paths point to the same prefix. The generated `highs.pc`
-contains absolute paths and moving the installation can leave stale flags.
+If you have a Linux installation of `pkg-config`, you can also inspect
+the paths recorded in `highs.pc`. Its `includedir` already ends in
+`include/highs`. Check that the paths match your installation. The file
+contains absolute paths, which can become stale if you move the installation.
+The generated flags can split at spaces in the original installation path,
+even when you reach the directory through a shorter symbolic link.
 
 ```sh
-export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-export HIGHS_INCLUDE_DIR="$(pkg-config --variable=includedir highs)"
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+pkg-config --variable=includedir highs
 pkg-config --cflags --libs highs
 ```
 
-When using a distribution package, verify it supplies the complete header tree
-and shared library for the same release. A Windows installation cannot serve
-as a WSL installation.
+When using a distribution package, verify it supplies the complete header
+tree and shared library for the same release. In WSL, use Linux builds
+of HiGHS and the D toolchain. If `command -v pkg-config` points to a
+Windows installation, use the explicit paths above.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| D cannot import `highs_c_api` | `HIGHS_INCLUDE_DIR` should contain `interfaces/highs_c_api.h`. |
+| The C preprocessor cannot find `HConfig.h` | Select the installed `include/highs` directory. CMake generates this header during the native build. |
+| The linker cannot find HiGHS | Check that `HIGHS_LIB_DIR` contains `highs.lib` on Windows, or `LIBRARY_PATH` includes the directory containing `libhighs.so` on Linux. |
+| The program cannot load the DLL or shared object | Check `PATH` on Windows or `LD_LIBRARY_PATH` on Linux. This failure can occur before D code runs. |
+| `Code.incompatibleLibrary` | Check for another HiGHS version or integer width earlier in the loader search path. Rebuild the D application with `--force`. |
+| LNK2005 for `printf` | Check the [Windows library order](#windows-import-library). |
 
 ## How the import works
 

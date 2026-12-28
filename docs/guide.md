@@ -1,6 +1,49 @@
-# Models and solver contracts
+# Building models and interpreting results
 
-[First solve](../README.md) · [Native setup](native.md)
+[First solve](../README.md#a-first-solve) · [Native setup](native.md) ·
+[API reference](#api-reference) · [Verification](#verification)
+
+Jump to [integer variables](#integer-variables), [quadratic objectives](#quadratic-objective),
+[results and errors](#operations-and-outcomes), [repeated solves](#reuse-and-storage)
+or [options](#options).
+
+## Building the constraint matrix
+
+In the [first example](../README.md#a-first-solve), the objective is
+`x + y + 3`. Put the coefficients in `cost: [1, 1]` and the constant in
+`offset: 3`. Use the same variable order for `colLower`, `colUpper` and
+the columns of the constraint matrix.
+
+| Row | Lower bound | x coefficient | y coefficient | Upper bound |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | −∞ | 0 | 1 | 7 |
+| 1 | 5 | 1 | 2 | 15 |
+| 2 | 6 | 3 | 2 | +∞ |
+
+Read down each column and skip zeros. For x, store 1 in row 1 and 3 in
+row 2. For y, store 1, 2 and 2 in rows 0, 1 and 2. This gives the three
+arrays for compressed sparse column storage (CSC).
+
+| Argument to `csc` | Values | Meaning |
+| --- | --- | --- |
+| `starts` | `[0, 2, 5]` | x starts at entry 0, y at entry 2, and there are 5 entries in total. |
+| `indices` | `[1, 2, 0, 1, 2]` | The zero-based row of each coefficient. |
+| `values` | `[1, 3, 1, 2, 2]` | The coefficients in column order. |
+
+For n columns, supply n + 1 offsets. Start at zero and end at the length
+of both `indices` and `values`. Repeat an offset for an empty column.
+Within each column, sort by row and combine duplicate entries. Use
+`Index[]` for stored offsets and row numbers so their width matches HiGHS.
+
+Use equal row bounds for an equality. Use `-double.infinity` for a
+missing lower bound and `double.infinity` for a missing upper bound.
+Use finite coefficients and offsets. For two variables with no constraints,
+pass `null` for both row bounds and `csc([0, 0, 0], null, null)` for the matrix.
+
+Call `validate(model)` to check the arrays without creating a solver.
+It returns a `Status` and runs the same checks as `load`. HiGHS also
+applies numerical thresholds when loading a valid model. It can drop
+tiny coefficients or treat very large bounds as infinite.
 
 ## Integer variables
 
@@ -20,17 +63,29 @@ void main() @safe
 }
 ```
 
-An empty integrality array or all continuous columns select an LP. Binary
-variables use native integer codes. Changing their bounds changes their
-allowed integer domain. MIP results suppress dual vectors. `mipNodeCount`
-defaults to −1 if unavailable. `mipDualBound` is the objective bound and
-`mipGap` is the relative gap as a fraction. Missing values are NaN.
+Each variable is either 0 or 1 because its type is `VariableType.integer`
+and its bounds are 0 and 1. The single row limits their sum to 1, so the
+best choice is the second item alone, `[0, 1]`.
+
+For a mix of continuous and integer variables, give one `VariableType`
+per column in `integrality`. Omitting this array or setting every entry
+to `VariableType.continuous` selects a continuous linear program.
+
+For a mixed-integer program (MIP), `mipNodeCount` counts processed search
+nodes. `mipDualBound` bounds the optimum from below for minimization and
+from above for maximization. `mipGap` measures the relative gap between
+that bound and the best feasible objective found so far. A gap of 0.01
+means 1%. Missing counts are −1 and missing bounds or gaps are NaN.
+The wrapper never reports dual vectors for a MIP.
 
 ## Quadratic objective
 
-Minimize `x² + xy + y² − 4x − 5y` over nonnegative x and y. Store Q for
-`0.5 x'Qx + cost' x + offset`. Each diagonal coefficient is doubled and
-each cross coefficient appears once below the diagonal.
+Minimize `x² + xy + y² − 4x − 5y` over nonnegative x and y. HiGHS uses
+the convention `0.5 x'Qx + cost' x + offset`. The factor of one half
+means that each squared term needs a 2 on the diagonal of Q. The two
+symmetric off-diagonal entries together produce the single term xy.
+Store the lower triangle only, so the first column contains 2 and 1,
+and the second contains just 2.
 
 ```d
 import highsd;
@@ -55,101 +110,188 @@ API rejects integer QPs and quadratic maximization.
 
 ## Operations and outcomes
 
+Choose how to handle API failures. The checked and throwing forms run
+the same validation and call the same solver. In this table `s` is a
+reusable `Solver`.
+
 | Task | Checked | Throwing |
 | --- | --- | --- |
 | One-shot solve | `trySolve(model)` | `solve(model)` |
-| Create a quiet owner | `Solver.tryCreate()` | `Solver.create()` |
+| Create a solver | `Solver.tryCreate()` | `Solver.create()` |
 | Replace a model | `s.tryLoad(model)` | `s.load(model)` |
-| Snapshot | `s.trySolve()` | `s.solve()` |
-| Caller storage | `s.trySolveInto(buffers)` | `s.solveInto(buffers)` |
-| Change model | `s.tryChangeColBounds(j, lo, hi)` | `s.changeColBounds(j, lo, hi)` |
-| Configure | `s.trySetOption(DoubleOption.timeLimit, 5)` | `s.setOption(DoubleOption.timeLimit, 5)` |
+| Save a snapshot | `s.trySolve()` | `s.solve()` |
+| Fill your arrays | `s.trySolveInto(buffers)` | `s.solveInto(buffers)` |
+| Change variable bounds | `s.tryChangeColBounds(j, lo, hi)` | `s.changeColBounds(j, lo, hi)` |
+| Change constraint bounds | `s.tryChangeRowBounds(i, lo, hi)` | `s.changeRowBounds(i, lo, hi)` |
+| Change a linear cost | `s.tryChangeColCost(j, cost)` | `s.changeColCost(j, cost)` |
+| Change direction | `s.tryChangeSense(sense)` | `s.changeSense(sense)` |
+| Set an option | `s.trySetOption(option, value)` | `s.setOption(option, value)` |
+| Control presolve | `s.trySetPresolve("off")` | `s.setPresolve("off")` |
 
-Checked operations return a `Status` or a `Checked!T` with `status` and
-`value`. Both are `@mustuse`. `status.ok` accepts success and warning.
-A native warning leaves `SolveInfo.warning` set on an otherwise successful
-run. A model-load warning persists until the next load. Inspect the checked
-status directly for warnings from setters. `orThrow()` raises
-`HighsException` carrying the same status on failure. On success it transfers
-a move-only solver, resetting that checked result to uninitialized.
+### Did the call succeed?
 
-`Code.invalidArgument` covers invalid values, dimensions or storage.
-`Code.invalidState` covers missing handles and models.
-`Code.incompatibleLibrary` reports a header/library version or integer mismatch.
-`Code.nativeError` identifies a failing native operation in `detail`.
-A missing DLL or shared object can prevent process startup entirely.
+Checked operations return a `Status` or a `Checked!T` containing `status`
+and `value`. Both types are `@mustuse`, so the compiler catches
+accidentally discarded results. Read the value only when
+`status.ok` is true. Calling `orThrow()` performs that check for you and
+raises `HighsException` on failure. Its `status` field preserves the code
+and detail. Calling `orThrow()` on a successful `Checked!Solver` transfers
+ownership, so the checked result can supply the solver only once.
 
-`SolveInfo` records the native model outcome and primal and dual solution
-statuses separately. An infeasible iterate is never published as a feasible
-solution. Only a feasible primal supplies an objective and primal arrays.
-Dual arrays require a feasible dual and a retrievable primal. Missing
-objectives are NaN and unavailable vectors are null. `basisValid` reports
-native basis validity. Available iteration counts are `simplexIterations`,
-`ipmIterations` and `qpIterations`. A negative count means unavailable.
-No basis vectors are fetched.
+| Code | What it means |
+| --- | --- |
+| `success` | The operation completed. |
+| `warning` | The operation completed with a warning. Inspect `detail` and any result. |
+| `uninitialized` | The result is new or its solver has already been transferred. |
+| `invalidArgument` | Check the inputs, dimensions or output slices. |
+| `invalidState` | Open a solver or load a model before this operation. |
+| `incompatibleLibrary` | Check the version and integer width of the loaded library against the headers. |
+| `nativeError` | HiGHS failed an operation. Check `detail` for the operation or reason. |
+
+Only `success` and `warning` make `status.ok` true. A load warning persists
+in `SolveInfo.warning` until the model is replaced. A warning while solving
+or extracting results applies to that solve. Check each setter's returned
+status for its own warnings.
+
+### What did HiGHS find?
+
+Read `modelStatus` for the outcome. Only `ModelStatus.optimal` establishes
+optimality within the configured tolerances. An infeasible candidate during
+the search does not prove the model infeasible.
+
+| Outcome | What to read |
+| --- | --- |
+| Optimal | Check `hasPrimal` for the objective, variable values and row activities. |
+| Infeasible | HiGHS proved the constraints cannot all hold. There is no feasible point to read. |
+| Unbounded | The objective can improve without limit. A feasible point may still be available. |
+| Limit or interruption | If `hasPrimal` is true, the solver found a feasible point before stopping. |
+| Unbounded or infeasible | HiGHS has not distinguished between those two outcomes. |
+
+`hasPrimal` and `hasDual` describe which solution components are available.
+Without a feasible primal point, `objective` is NaN. Dual vectors require
+both a feasible primal and a feasible dual. Check `primalStatus` and
+`dualStatus` for the underlying assessments. `basisValid` records whether
+HiGHS reported a valid basis. No basis vectors are fetched. The iteration
+counts `simplexIterations`, `ipmIterations` and `qpIterations` use −1
+when unavailable.
 
 HiGHS 1.16.1 returns `ModelStatus.empty` immediately for a model with
 zero columns, even if it has row bounds. This gives no feasibility
 conclusion. With at least one column, a row without coefficients has
 activity zero and its bounds still apply.
 
-Both solve interfaces keep a handle through the status and information
-queries. In [the 1.16.1 C implementation](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/interfaces/highs_c_api.cpp)
-the native one-call helpers condition output copying on an OK run. The
-handle path can still retrieve an incumbent after a warning.
+The D interface keeps the native solver alive until it finishes reading
+the results. That lets it retrieve a feasible solution after a warning.
+The [HiGHS 1.16.1 one-call C functions](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/interfaces/highs_c_api.cpp)
+can skip copying results when a run returns a warning.
 
 ## Reuse and storage
 
-Use `changeRowBounds`, `changeColBounds`, `changeColCost` and `changeSense`
-between solves. Each has a checked `tryChange...` counterpart. Indices start
-at zero. Equal row bounds specify an equality. Use negative infinity only
-as a lower bound and positive infinity only as an upper bound. Costs, offsets
-and matrix entries must be finite. Native numerical thresholds still apply,
-including dropping tiny matrix values or treating very large bounds as
-infinite. Choose units that keep coefficients well scaled.
+Create a solver with `Solver.create()` and keep it on one thread. It
+closes when it leaves scope. You can also call `close()` explicitly,
+even more than once. To transfer ownership, use `core.lifetime.move`.
+The original variable then behaves like a closed solver.
 
-`Index` is the imported `HighsInt`. Supply `n + 1` starts for n columns, even
-when there are no nonzeros. The first is zero, the last equals the number
-of entries and each column's rows are sorted and unique. The model borrows
-its arrays. Keep them stable until the call returns. HiGHS
-[copies the arrays](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/lp_data/Highs.cpp)
-and appends its own terminal offset, so the wrapper passes the same starting
-address without converting the offsets. A validation failure leaves the old
-model intact. A native load failure requires reloading before solving.
+A model borrows its arrays. Keep them alive and unchanged while the model
+is in use. HiGHS [copies the data during loading](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/lp_data/Highs.cpp).
+Once `load` returns, changing your arrays has no effect on the loaded
+model. Use the solver's change methods to update it. Row and column
+indices start at zero. If validation rejects a replacement, the previous
+model remains usable. If the native load itself fails, load a model
+successfully before solving again.
 
-After loading, `s.numCols` and `s.numRows` give the output lengths. Use
-`SolveBuffers(colValue: x, rowValue: ax, colDual: reduced, rowDual: prices)`
-with aligned, disjoint slices of the exact corresponding lengths. Empty
-slices skip components. Validation precedes the solve and leaves every
-destination unchanged on rejection. Missing components leave previous
-buffer contents untouched. Treat all outputs as unusable on an extraction
-failure. Keep writable storage exclusive for the whole call. Returned
-`SolveInfo` contains no references to these arrays.
+### Who owns the results?
 
-Each allocating solve produces a fresh D-owned snapshot. Copies of a snapshot
-share the same array elements. `trySolveInto`, `tryLoad`, checked setters and
-`tryCreate` are `@nogc`. The private call adapter preserves the imported
-function signatures and adds this D attribute for operations on handles
-without user callbacks. HiGHS uses native allocations. Some C++ entry
-points allocate outside a catch block, including creation. Foreign exceptions
-and allocation failures are outside the checked error contract.
-Keep each solver local to one thread. Never move or close it during a call.
+- `solve()` allocates a `SolveResult` snapshot. Its arrays survive later
+  changes, solves and closure. Copies of a snapshot share the arrays.
+  Unavailable vectors are null.
+- `solveInto(buffers)` returns a `SolveInfo` with scalar results and
+  writes the requested vectors into your arrays. The solver keeps no
+  references to them. Pass `SolveBuffers.init` to skip all vectors.
+
+| Buffer | Required length when requested | Contents | Read when |
+| --- | --- | --- | --- |
+| `colValue` | `solver.numCols` | Variable values | `hasPrimal` |
+| `rowValue` | `solver.numRows` | Row sums at those values | `hasPrimal` |
+| `colDual` | `solver.numCols` | Reduced costs | `hasDual` |
+| `rowDual` | `solver.numRows` | Constraint duals | `hasDual` |
+
+Leave a slice empty to skip that vector. Use aligned slices that do not
+overlap. Give the solver exclusive use of them during the call. Validation
+errors leave all buffers unchanged. When a solution component is unavailable,
+its buffer retains its previous contents. If the native call to extract a
+solution fails, discard all buffer contents.
+
+```d
+import highsd;
+
+void main() @safe
+{
+    auto solver = Solver.create();
+    solver.load(LinearProgram([1], [0], [4], [2], [3], csc([0, 1], [0], [1])));
+
+    double[1] x;
+    auto buffers = SolveBuffers(colValue: x[]);
+    auto first = solver.solveInto(buffers);
+    assert(first.hasPrimal && x[0] == 2);
+
+    solver.changeRowBounds(0, 3, 3);
+    auto next = solver.solveInto(buffers);
+    assert(next.hasPrimal && x[0] == 3);
+    assert(first.objective == 2); // The scalar result of the first solve is unchanged.
+}
+```
+
+`Solver.tryCreate`, `tryLoad`, checked setters and `trySolveInto` are
+`@nogc`. They avoid D garbage collector allocations. HiGHS still allocates
+native memory. The checked API handles reported errors. Native C++
+exceptions and allocation failures can fall outside that contract.
 
 ## Options
 
-Use `setOption` or `trySetOption` with these enums. They configure the handle
-and survive loading another model.
+A new solver is quiet. Use `solver.setOption(BoolOption.output, true)`
+to enable progress messages. Options stay in effect when you load another
+model on the same solver. Use `trySetOption` to inspect warnings or
+handle an invalid setting without an exception.
 
-| Type | Choices |
-| --- | --- |
-| `BoolOption` | `output` (initially false), `logToConsole` |
-| `DoubleOption` | `timeLimit` in seconds, `primalTolerance`, `dualTolerance`, `mipRelativeGap` |
-| `IntOption` | `simplexIterationLimit`, `mipNodeLimit`, `mipImprovingSolutionLimit` |
+| Option | Allowed values and meaning | Default |
+| --- | --- | --- |
+| `BoolOption.output` | Enable HiGHS messages | `false` |
+| `BoolOption.logToConsole` | Print enabled messages to the console | `true` |
+| `DoubleOption.timeLimit` | Nonnegative seconds, including positive infinity | `double.infinity` |
+| `DoubleOption.primalTolerance` | Finite primal feasibility tolerance of at least 1e-10 | 1e-7 |
+| `DoubleOption.dualTolerance` | Finite dual feasibility tolerance of at least 1e-10 | 1e-7 |
+| `DoubleOption.mipRelativeGap` | Finite nonnegative fraction | 1e-4 (0.01%) |
+| `IntOption.simplexIterationLimit` | Nonnegative limit on LP simplex iterations | `Index.max` |
+| `IntOption.mipNodeLimit` | Nonnegative limit on MIP nodes | `Index.max` |
+| `IntOption.mipImprovingSolutionLimit` | Number of improving MIP solutions, at least one | `Index.max` |
 
-`setPresolve` and `trySetPresolve` accept exactly `"choose"`, `"on"` or `"off"`.
-Only terminated literals reach the C API. Embedded NUL characters fail validation.
-For additional controls use [the upstream interface](https://ergo-code.github.io/HiGHS/dev/interfaces/c_api/)
-on a separately managed raw handle.
+**Time limits are cumulative.** In
+[HiGHS 1.16.1](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/interfaces/highs_c_api.h),
+successive calls on one solver share the time budget. For a fresh budget on each run, create
+a new solver or use the raw API's `Highs_zeroAllClocks` on a handle you
+manage yourself.
+
+Presolve simplifies the model before optimization. Use `setPresolve` or
+`trySetPresolve` with `"choose"` (the default), `"on"` or `"off"`.
+The strings are case-sensitive and embedded NULs are rejected.
+
+## API reference
+
+After [native setup](native.md), run this command from the highsd checkout.
+
+```sh
+dub build --build=docs --compiler=dmd --skip-registry=all
+```
+
+Open `docs/package.html` in a browser. It links to the model, solver,
+result, status and raw API pages. You can also build the pages with
+`--compiler=ldc2`. The examples on those pages run as part of `dub test`.
+
+For advanced features, `import c = highsd.raw;` exposes the installed
+[C API](https://ergo-code.github.io/HiGHS/dev/interfaces/c_api/). Check
+each native return code. Pair every successful `c.Highs_create()` with
+one `c.Highs_destroy(handle)`. A high-level solver manages its own handle.
 
 ## Verification
 
