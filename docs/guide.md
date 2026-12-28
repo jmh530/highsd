@@ -153,6 +153,12 @@ on a separately managed raw handle.
 
 ## Verification
 
+The [test workflow](../.github/workflows/test.yml) builds the standard
+HiGHS shared library on Windows and Ubuntu for both integer widths.
+It runs DMD and LDC, plus a Linux job for the minimum DMD version.
+The native build and compiler setup require network access. The DUB
+checks run with an empty cache and registry access disabled.
+
 From the checkout, choose an explicit compiler and a fresh `DUB_HOME` for
 each compiler and ABI. Run the commands below with DMD and LDC.
 

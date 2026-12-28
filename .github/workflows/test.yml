@@ -1,0 +1,79 @@
+name: Test
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        compiler: [dmd-2.114.0, ldc-1.43.0]
+        highsint64: ["OFF", "ON"]
+        include:
+          - os: ubuntu-24.04
+            compiler: dmd-2.112.0
+            highsint64: "OFF"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: ERGO-Code/HiGHS
+          ref: v1.16.1
+          path: native-src
+          persist-credentials: false
+      - name: Build and install stock HiGHS
+        shell: pwsh
+        env:
+          HIGHSINT64: ${{ matrix.highsint64 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $prefix = Join-Path $env:RUNNER_TEMP highs
+          $build = Join-Path $env:RUNNER_TEMP highs-build
+          $generator = @()
+          if ($IsWindows) {
+            $generator = @('-G', 'Visual Studio 17 2022', '-A', 'x64')
+          }
+          cmake -S native-src -B $build @generator `
+            "-DCMAKE_INSTALL_PREFIX=$prefix" -DCMAKE_INSTALL_LIBDIR=lib `
+            "-DHIGHSINT64=$env:HIGHSINT64" -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_SHARED_LIBS=ON -DBUILD_SHARED_EXTRAS_LIB=OFF `
+            -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DBUILD_CXX_EXE=OFF `
+            -DHIPO=OFF -DZLIB=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
+          cmake --build $build --config Release --parallel 4
+          cmake --install $build --config Release
+          "HIGHS_INCLUDE_DIR=$prefix/include/highs" >> $env:GITHUB_ENV
+          if ($IsWindows) {
+            "HIGHS_LIB_DIR=$prefix/lib" >> $env:GITHUB_ENV
+            "$prefix/bin" >> $env:GITHUB_PATH
+          } else {
+            "LIBRARY_PATH=$prefix/lib" >> $env:GITHUB_ENV
+            "LD_LIBRARY_PATH=$prefix/lib" >> $env:GITHUB_ENV
+          }
+      - uses: dlang-community/setup-dlang@v2
+        with:
+          compiler: ${{ matrix.compiler }}
+      - name: Test library and downstream applications offline
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:DUB_HOME = Join-Path $env:RUNNER_TEMP dub-home
+          if ($IsWindows) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' |
+              Select-Object -First 1
+            if (!$dumpbin) { throw 'Missing MSVC dumpbin' }
+            $env:PATH = "$(Split-Path $dumpbin);$env:PATH"
+          }
+          dub test --compiler="$env:DC" --skip-registry=all
+          foreach ($mode in 'debug', 'release') {
+            dub run --root=tests/consumer --compiler="$env:DC" --build=$mode --skip-registry=all
+            if ($IsWindows) { & ./tests/consumer/check-imports.ps1 }
+          }
+          dub run --root=example --compiler="$env:DC" --skip-registry=all
+          dub run --root=benchmarks/repeated --build=release --compiler="$env:DC" --skip-registry=all
