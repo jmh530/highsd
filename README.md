@@ -113,11 +113,11 @@ positive semidefinite Hessian in lower-triangular CSC. See the
 | Platform | D compilers tested | HighsInt |
 | --- | --- | --- |
 | Windows x64, MSVC linker 14.44 | DMD 2.112.0, 2.113.0 and 2.114.0, LDC 1.43.0 | 32 and 64 bits |
-| Windows x64, MSVC linker 14.35 | DMD 2.112.0 and 2.113.0, LDC 1.43.0 | 32 and 64 bits |
+| Windows x64, MSVC linker 14.35 (C API DLL) | DMD 2.112.0 and 2.113.0, LDC 1.43.0 | 32 and 64 bits |
 | Ubuntu 22.04 x86-64 under WSL2 | DMD 2.112.0 and 2.114.0, LDC 1.43.0 | 32 and 64 bits |
 
-On Windows use the [C API DLL build and linker setup](docs/native.md#windows-x64-powershell)
-to avoid duplicate CRT symbols and preserve full debug information.
+On Windows the [standard shared build](docs/native.md#windows-x64-powershell)
+works with DMD and LDC. DUB links the Microsoft stdio library before HiGHS.
 macOS, GDC, static linking and other HiGHS releases are unverified. There
 is no mixed-integer QP support. See [development checks](docs/guide.md#verification).
 

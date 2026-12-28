@@ -13,15 +13,16 @@ Use Visual Studio 2022 with the C++ workload and CMake 3.19 or newer.
 DMD 2.114.0 and LDC 1.43.0 both find the installed MSVC 14.44 x64 linker
 automatically. See [debug symbols](#debug-symbols) if an older toolset is selected.
 
-Run from the highsd checkout. Adjust the three paths for your machine.
+The standard upstream shared build works with highsd. If you already have
+the matching headers, `highs.lib` and `highs.dll`, skip the build.
+Otherwise adjust the three paths for your machine.
 
 ```powershell
 $src = 'C:\local\HiGHS-1.16.1'
 $build = 'C:\local\build-highs'
 $prefix = 'C:\local\highs'
-$hook = (Resolve-Path .\tools\windows-c-api.cmake).Path
 cmake -S $src -B $build -G "Visual Studio 17 2022" -A x64 `
-    "-DCMAKE_PROJECT_HIGHS_INCLUDE:FILEPATH=$hook" "-DCMAKE_INSTALL_PREFIX=$prefix" `
+    "-DCMAKE_INSTALL_PREFIX=$prefix" `
     -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DHIGHSINT64=OFF `
     -DBUILD_SHARED_EXTRAS_LIB=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF `
     -DBUILD_CXX_EXE=OFF -DHIPO=OFF -DZLIB=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
@@ -29,16 +30,8 @@ cmake --build $build --config Release --parallel 4
 cmake --install $build --config Release
 ```
 
-The [CMake hook](../tools/windows-c-api.cmake) creates a dedicated C API
-installation. Upstream enables [automatic DLL exports](https://cmake.org/cmake/help/latest/prop_tgt/WINDOWS_EXPORT_ALL_SYMBOLS.html)
-on MSVC, which can pull in duplicate CRT definitions such as `printf` and
-cause LNK2005 in LDC applications. This also occurs with MSVC 14.44 in
-both debug and release builds. The hook disables that target property
-and derives the export list from the 183 public C functions in the release
-header. The resulting DLL and import library omit C++ and CRT symbols.
-Keep a separate upstream installation if you also need the C++ interface.
-
-In each new session select that installation and check the consumer.
+In each new session select the installation. Run the DUB commands from
+the highsd checkout.
 
 ```powershell
 $prefix = 'C:\local\highs'
@@ -49,6 +42,23 @@ dub test --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --compiler=ldc2 --skip-registry=all
 ```
+
+### Windows import library
+
+HiGHS 1.16.1 enables [automatic DLL exports](https://cmake.org/cmake/help/latest/prop_tgt/WINDOWS_EXPORT_ALL_SYMBOLS.html)
+on MSVC. Its import library also offers C runtime functions including
+`printf` and `snprintf`. The [DUB recipe](../dub.json) lists
+`legacy_stdio_definitions` before `highs` so the [linker searches the
+Microsoft stdio library first](https://learn.microsoft.com/en-us/cpp/build/reference/link-input-files).
+Let highsd supply both libraries. Adding `highs.lib` separately as a source
+file in a consumer can bring back duplicate definitions (LNK2005).
+
+If you need a DLL that exports only the 183 public C functions, the
+optional [CMake hook](../tools/windows-c-api.cmake) restricts the export
+table for this release. Use a separate build directory and prefix and
+add `"-DCMAKE_PROJECT_HIGHS_INCLUDE:FILEPATH=$hook"` to the configure
+command with `$hook` set to the absolute path of that file. This build
+omits the C++ interface.
 
 ### Debug symbols
 
@@ -67,9 +77,8 @@ $linker = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe'
 $env:LINKCMD64 = $linker
 ```
 
-With MSVC 14.35, DMD 2.112.0, DMD 2.113.0 and LDC 1.43.0 also passed.
-The consumer intentionally calls the CRT alongside HiGHS to catch duplicate
-symbols in both debug and release builds.
+With MSVC 14.35, DMD 2.112.0, DMD 2.113.0 and LDC 1.43.0 also passed
+with the C API DLL.
 
 ## Linux x86-64
 

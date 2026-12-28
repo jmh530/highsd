@@ -160,6 +160,11 @@ dub run --root=benchmarks/repeated --build=release --compiler=dmd --skip-registr
 ```
 
 The separate consumer checks every model class using release-active checks.
+On Windows, test with the standard upstream DLL, which also exports
+`printf`. Run `./tests/consumer/check-imports.ps1` in Developer PowerShell
+after each consumer build. It uses `dumpbin` to check that the executable
+imports only `Highs_*` functions from `highs.dll`.
+
 To test ABI rejection on Linux after building the consumer, set
 `LD_LIBRARY_PATH` for that process alone to the opposite-width installation's
 lib directory and run `tests/consumer/build/highsd-consumer --expect-mismatch`.

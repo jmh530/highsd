@@ -8,5 +8,6 @@
     "importPaths": ["source", "$HIGHS_INCLUDE_DIR/interfaces"],
     "cImportPaths": ["$HIGHS_INCLUDE_DIR"],
     "libs-posix": ["highs"],
-    "sourceFiles-windows": ["$HIGHS_LIB_DIR/highs.lib"]
+    "lflags-windows": ["/LIBPATH:$HIGHS_LIB_DIR"],
+    "libs-windows": ["legacy_stdio_definitions", "highs"]
 }
