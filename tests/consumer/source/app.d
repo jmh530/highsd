@@ -8,6 +8,12 @@ import std.stdio : writeln;
 void main()
 {
     static assert(is(Index == c.HighsInt));
+    static assert(!__traits(compiles, Solver(cast(void*) 1)));
+    static assert(!__traits(compiles, { Solver.tryCreate(); }));
+    auto owned = Solver.create();
+    enforce(owned.isOpen, "Missing solver");
+    owned.close();
+    enforce(!owned.isOpen, "Failed to close solver");
     static assert(__traits(compiles, &c.Highs_qpCall));
     auto handle = c.Highs_create();
     enforce(handle !is null, "Highs_create failed");
