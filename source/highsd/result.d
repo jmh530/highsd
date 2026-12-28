@@ -91,16 +91,16 @@ struct SolveBuffers
     double[] colDual;
     double[] rowDual;
 
-    package bool valid(size_t cols, size_t rows) const @safe nothrow @nogc
+    package bool valid(size_t cols, size_t rows) const scope @safe nothrow @nogc
     {
         import highsd.model : aligned;
         if ((colValue.length && colValue.length != cols) || (colDual.length && colDual.length != cols) ||
             (rowValue.length && rowValue.length != rows) || (rowDual.length && rowDual.length != rows))
             return false;
-        foreach (i, a; this.tupleof)
+        foreach (i, ref a; this.tupleof)
         {
             if (!aligned(a)) return false;
-            foreach (b; this.tupleof[0 .. i])
+            foreach (ref b; this.tupleof[0 .. i])
                 if (overlap(a, b)) return false;
         }
         return true;

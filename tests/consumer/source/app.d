@@ -25,9 +25,56 @@ private void checkLp() @safe
     }
 }
 
-void main()
+private void checkReuse() @safe
 {
+    import core.lifetime : move;
+    auto created = Solver.tryCreate();
+    auto source = created.orThrow();
+    auto solver = move(source);
+    enforce(!created.status.ok && !source.isOpen && solver.isOpen, "Owner transfer");
+    enforce(source.trySolve().status.code == Code.invalidState, "Moved-from solver usable");
+    auto p = LinearProgram([1, 2], [0, 0], [1, 1], [0], [1.5],
+        csc([0, 1, 2], [0, 0], [1, 1]), Sense.maximize,
+        integrality: [VariableType.continuous, VariableType.integer]);
+    solver.load(p);
+    auto saved = solver.solve();
+    enforce(saved.hasPrimal && !saved.hasDual && abs(saved.objective - 2.5) < 1e-8,
+        "Mixed binary solve");
+    double[3] output = 91;
+    auto buffers = SolveBuffers(output[0 .. 2], output[1 .. 2]);
+    enforce(!solver.trySolveInto(buffers).status.ok && output[0] == 91, "Overlapping buffers");
+    enforce(!solver.tryChangeColBounds(size_t.max, 0, 1).ok, "Column index overflow");
+    enforce(!solver.trySetPresolve("on\0off").ok, "Embedded NUL accepted");
+    p.integrality = null;
+    p.sense = Sense.minimize;
+    p.cost = [-4, -5];
+    p.colUpper = [5, 5];
+    p.rowUpper = [5];
+    auto qp = QuadraticProgram(p, csc([0, 2, 3], [0, 1, 1], [2, 1, 2]));
+    solver.load(qp);
+    enforce(solver.numCols == 2 && solver.numRows == 1, "Loaded dimensions");
+    buffers.rowValue = output[2 .. 3];
+    auto result = solver.solveInto(buffers);
+    enforce(result.hasPrimal && abs(result.objective + 7) < 1e-6 &&
+        abs(output[0] - 1) < 1e-6 && abs(output[1] - 2) < 1e-6 &&
+        abs(output[2] - 3) < 1e-6, "Quadratic storage or scaling");
+    solver.close();
+    enforce(!solver.trySolveInto(buffers).status.ok && solver.numCols == 0, "Closed solver");
+    enforce(abs(saved.colValue[0] - 0.5) < 1e-8, "Previous snapshot changed");
+}
+
+void main(string[] args)
+{
+    if (args.length == 2 && args[1] == "--expect-mismatch")
+    {
+        auto owner = Solver.tryCreate();
+        enforce(owner.status.code == Code.incompatibleLibrary && !owner.value.isOpen,
+            "Expected mismatched headers and library");
+        writeln("Rejected incompatible HiGHS library");
+        return;
+    }
     checkLp();
+    checkReuse();
     static assert(is(Index == c.HighsInt));
     static assert(!__traits(compiles, Solver(cast(void*) 1)));
     static assert(!__traits(compiles, () @safe { Solver s; auto state = s.tupleof[0]; }));
@@ -35,6 +82,9 @@ void main()
     static assert(!__traits(compiles, () @safe { Solver s; s.tupleof[0].cols = 0; }));
     static assert(!__traits(compiles, () @safe { Solver a, b; b = a; }));
     static assert(!__traits(compiles, { Solver.tryCreate(); }));
+    static assert(!__traits(compiles, (ref Solver s) { s.trySetPresolve("on"); }));
+    static assert(!__traits(compiles, (ref Solver s) { s.trySolve(); }));
+    static assert(!__traits(compiles, (ref Solver s) { s.solveInto(SolveBuffers.init); }));
     auto owned = Solver.create();
     enforce(owned.isOpen, "Missing solver");
     owned.close();

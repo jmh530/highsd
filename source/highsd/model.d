@@ -51,7 +51,7 @@ struct LinearProgram
     /// Empty for LP, otherwise one type per column.
     const(VariableType)[] integrality;
 
-    package bool hasIntegers() const @safe pure nothrow @nogc
+    package bool hasIntegers() const scope @safe pure nothrow @nogc
     {
         foreach (kind; integrality)
             if (kind == VariableType.integer) return true;

@@ -567,8 +567,8 @@ version (unittest)
 @safe unittest
 {
     import core.lifetime : move;
-    auto lp = exampleLP();
     double[2] cost = [1, 1];
+    scope lp = exampleLP();
     lp.cost = cost[];
     auto source = Solver.create();
     source.load(lp);
@@ -693,6 +693,39 @@ version (unittest)
     assert(abs(m.colValue[0] - 1) < 1e-8 && abs(m.colValue[1] - 0.5) < 1e-8);
 }
 
+version (unittest)
+{
+    // Exercise cancellation through the raw interface only. No D allocation,
+    // exceptions or retained context, even when called from native threads.
+    private extern(C) void interrupt(int kind, const(char)* message,
+        const(c.HighsCallbackDataOut)* data, c.HighsCallbackDataIn* input, void* context)
+        nothrow @nogc
+    {
+        import std.math : isFinite;
+        if (kind == c.kHighsCallbackSimplexInterrupt ||
+            (kind == c.kHighsCallbackMipInterrupt && isFinite(data.mip_primal_bound)))
+            input.user_interrupt = 1;
+    }
+
+    private void cancelDuring(ref Solver solver, Index kind) @trusted
+    {
+        assert(c.Highs_setCallback(solver.state.handle, &interrupt, null) == c.kHighsStatusOk);
+        assert(c.Highs_startCallback(solver.state.handle, kind) == c.kHighsStatusOk);
+    }
+}
+
+@safe unittest
+{
+    auto solver = Solver.create();
+    solver.setPresolve("off");
+    solver.load(exampleLP());
+    cancelDuring(solver, c.kHighsCallbackSimplexInterrupt);
+    auto stopped = solver.trySolve();
+    assert(stopped.status.code == Code.warning);
+    assert(stopped.value.modelStatus == ModelStatus.interrupt);
+    assert(!stopped.value.hasPrimal && !stopped.value.colValue.length);
+}
+
 @safe unittest
 {
     // Three knapsack constraints. Stopping after one improving solution
@@ -735,6 +768,16 @@ version (unittest)
     assert(info.modelStatus == ModelStatus.optimal && !info.hasDual);
     assert(abs(info.objective - 326) < 1e-8 && dual[0] == 55);
     assert(r.objective < info.objective);
+    auto cancelled = Solver.create();
+    cancelled.setPresolve("off");
+    cancelled.load(mip);
+    cancelDuring(cancelled, c.kHighsCallbackMipInterrupt);
+    auto partial = cancelled.solve();
+    assert(partial.warning && partial.modelStatus == ModelStatus.interrupt);
+    assert(partial.hasPrimal && !partial.hasDual && partial.colValue.length == n);
+    double actual = 0;
+    foreach (j, value; partial.colValue) actual += value * costs[j];
+    assert(abs(actual - partial.objective) < 1e-8);
     solver.load(exampleLP());
     auto lp = solver.solve();
     assert(lp.hasDual && lp.mipNodeCount == -1 && isNaN(lp.mipGap));
@@ -769,4 +812,27 @@ version (unittest)
     assert(!qp.validate.ok);
     qp.hessian = csc([0, 1], [0], [2]);
     assert(!qp.validate.ok);
+}
+
+@safe unittest
+{
+    auto solver = Solver.create();
+    solver.load(exampleLP());
+    auto lp = LinearProgram([1], [0], [3], [0], [2], csc([0, 1], [0], [1e25]));
+    // Above the upstream large_matrix_value threshold. HiGHS clears the model.
+    auto failed = solver.tryLoad(lp);
+    assert(failed.code == Code.nativeError && failed.detail == "Highs_passLp");
+    assert(!solver.numCols && solver.trySolve().status.code == Code.invalidState);
+    assertThrown!HighsException(solver.load(lp));
+    lp.matrix = csc([0, 1], [0], [1e-12]);
+    auto warning = solver.tryLoad(lp);
+    assert(warning.code == Code.warning && solver.solve().warning);
+    lp.matrix = csc([0, 0], null, null);
+    solver.load(lp);
+    auto clean = solver.solve();
+    assert(!clean.warning && clean.modelStatus == ModelStatus.optimal);
+    assert(clean.rowValue.length == 1 && clean.rowValue[0] == 0);
+
+    auto empty = solve(LinearProgram(matrix: csc([0], null, null)));
+    assert(empty.modelStatus == ModelStatus.empty && !empty.hasPrimal && isNaN(empty.objective));
 }
