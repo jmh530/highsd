@@ -121,4 +121,5 @@ works with DMD and LDC. DUB links the Microsoft stdio library before HiGHS.
 macOS, GDC, static linking and other HiGHS releases are unverified. There
 is no mixed-integer QP support. See [development checks](docs/guide.md#verification).
 
-Original wrapper code uses the [MIT license](LICENSE). HiGHS is installed separately.
+Original wrapper code uses the [MIT license](LICENSE). HiGHS is installed
+separately under [its own MIT license](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/LICENSE.txt).
