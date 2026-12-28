@@ -163,7 +163,8 @@ The separate consumer checks every model class using release-active checks.
 On Windows, test with the standard upstream DLL, which also exports
 `printf`. Run `./tests/consumer/check-imports.ps1` in Developer PowerShell
 after each consumer build. It uses `dumpbin` to check that the executable
-imports only `Highs_*` functions from `highs.dll`.
+imports only `Highs_*` functions from `highs.dll`. When updating HiGHS,
+[recheck the Windows link workaround](native.md#rechecking-the-workaround-on-highs-upgrades).
 
 To test ABI rejection on Linux after building the consumer, set
 `LD_LIBRARY_PATH` for that process alone to the opposite-width installation's

@@ -60,6 +60,29 @@ add `"-DCMAKE_PROJECT_HIGHS_INCLUDE:FILEPATH=$hook"` to the configure
 command with `$hook` set to the absolute path of that file. This build
 omits the C++ interface.
 
+#### Rechecking the workaround on HiGHS upgrades
+
+Commit `dd4adbd` added the Windows library order to fix duplicate stdio
+definitions with the stock HiGHS 1.16.1 build, including on MSVC 14.44.
+When updating HiGHS, check the **stock DLL** in Developer PowerShell.
+The optional CMake hook hides the upstream exports under investigation.
+
+```powershell
+dumpbin /exports "$prefix\bin\highs.dll" |
+    Select-String '\s(Highs_version|printf|fprintf|snprintf|vsnprintf|sscanf)\b'
+```
+
+`Highs_version` should appear. If the stdio names disappear, try removing
+only `legacy_stdio_definitions` from `libs-windows` in [dub.json](../dub.json).
+Run the [verification suite](guide.md#verification) with DMD and LDC for
+both integer widths. After each debug and release consumer build, run
+[`check-imports.ps1`](../tests/consumer/check-imports.ps1) to catch silent
+imports of runtime functions from HiGHS.
+
+Remove the workaround only if those checks pass for every supported
+HiGHS release, including older versions still in scope. Keep the import
+check to catch regressions.
+
 ### Debug symbols
 
 DMD 2.114.0 with MSVC 14.35.32215 can crash in `mspdbcore.dll` during
