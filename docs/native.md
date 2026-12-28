@@ -1,22 +1,43 @@
 # Building HiGHS
 
-Use a matching shared library and development headers from [HiGHS 1.16.1](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.16.1).
-Unpack the release outside the checkout. Run these commands from the extracted
-source directory with an absolute installation prefix. Use a prefix without
-spaces for ImportC preprocessor arguments. On Windows use Visual Studio 2022
-with the C++ workload, adding `-G "Visual Studio 17 2022" -A x64` to configure.
-
-```sh
-cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/absolute/path/to/prefix -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_SHARED_EXTRAS_LIB=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DBUILD_CXX_EXE=OFF -DHIPO=OFF -DZLIB=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF -DHIGHSINT64=OFF
-cmake --build build --config Release --parallel 4
-cmake --install build --config Release
-```
-
-Use a separate build directory and prefix for `-DHIGHSINT64=ON`. Rebuild D
-code and all consumers with `--force` when changing headers or integer widths.
-Keep just the matching library on the runtime search path.
+Use headers, the import or link library and the shared library from the same
+[HiGHS 1.16.1](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.16.1) installation.
+Unpack the release outside the checkout. Use an absolute installation prefix
+without spaces for the ImportC preprocessor. Use a separate build directory
+and prefix for `-DHIGHSINT64=ON`. Rebuild D code and downstream applications
+with `--force` when changing headers, integer width or linker.
 
 ## Windows x64 (PowerShell)
+
+Use Visual Studio 2022 with the C++ workload and CMake 3.19 or newer.
+For DMD 2.114.0 use the MSVC 14.44 x64 linker. See [debug symbols](#debug-symbols)
+if an older toolset is selected.
+
+Run from the highsd checkout. Adjust the three paths for your machine.
+
+```powershell
+$src = 'C:\local\HiGHS-1.16.1'
+$build = 'C:\local\build-highs'
+$prefix = 'C:\local\highs'
+$hook = (Resolve-Path .\tools\windows-c-api.cmake).Path
+cmake -S $src -B $build -G "Visual Studio 17 2022" -A x64 `
+    "-DCMAKE_PROJECT_HIGHS_INCLUDE:FILEPATH=$hook" "-DCMAKE_INSTALL_PREFIX=$prefix" `
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DHIGHSINT64=OFF `
+    -DBUILD_SHARED_EXTRAS_LIB=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF `
+    -DBUILD_CXX_EXE=OFF -DHIPO=OFF -DZLIB=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
+cmake --build $build --config Release --parallel 4
+cmake --install $build --config Release
+```
+
+The [CMake hook](../tools/windows-c-api.cmake) creates a dedicated C API
+installation. Upstream enables [automatic DLL exports](https://cmake.org/cmake/help/latest/prop_tgt/WINDOWS_EXPORT_ALL_SYMBOLS.html)
+on MSVC, which can pull in duplicate CRT definitions such as `printf` and
+cause LNK2005 in LDC applications. The hook disables that target property
+and derives the export list from the 183 public C functions in the release
+header. The resulting DLL and import library omit C++ and CRT symbols.
+Keep a separate upstream installation if you also need the C++ interface.
+
+In each new session select that installation and check the consumer.
 
 ```powershell
 $prefix = 'C:\local\highs'
@@ -24,29 +45,45 @@ $env:HIGHS_INCLUDE_DIR = "$prefix\include\highs"
 $env:HIGHS_LIB_DIR = "$prefix\lib"
 $env:PATH = "$prefix\bin;$env:PATH"
 dub test --compiler=dmd --skip-registry=all
+dub run --root=tests/consumer --compiler=dmd --skip-registry=all
+dub run --root=tests/consumer --compiler=ldc2 --skip-registry=all
 ```
 
-On MSVC 14.35, link.exe crashed while generating debug symbols for the
-DMD consumer. Set `$env:_LINK_ = '/DEBUG:NONE'` in a temporary PowerShell
-session if affected. This disables PDB generation and keeps D runtime checks.
-The upstream DLL also exports CRT symbols. If a consumer gets duplicate
-`printf` definitions, generate an import library limited to the C API in an
-x64 Developer PowerShell session and use it instead of the default one.
+### Debug symbols
+
+DMD 2.114.0 with MSVC 14.35.32215 can crash in `mspdbcore.dll` during
+debug linking, even for an empty D program. The consumer passed with
+Microsoft linker 14.44.35230 and full PDBs. If DMD still detects an older
+linker, open an x64 Developer PowerShell for the newer toolset, verify
+the version, then point DMD at its linker for the current session.
 
 ```powershell
-$env:HIGHS_LIB_DIR = "$prefix\capi"
-New-Item -ItemType Directory -Force $env:HIGHS_LIB_DIR | Out-Null
-$symbols = dumpbin /exports "$prefix\bin\highs.dll" | ForEach-Object {
-    if ($_ -match '^\s*\d+\s+\w+\s+\w+\s+(Highs_\w+)\b') { $Matches[1] }
-}
-@('LIBRARY highs.dll', 'EXPORTS') + $symbols | Set-Content -Encoding ascii "$prefix\capi\highs.def"
-lib.exe /machine:x64 "/def:$prefix\capi\highs.def" "/out:$prefix\capi\highs.lib"
+$linker = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe'
+(Get-Item $linker).VersionInfo.FileVersion
+$env:LINKCMD64 = $linker
 ```
+
+Use a fresh shell if you previously disabled debug symbols through `_LINK_`.
+With MSVC 14.35, DMD 2.112.0, DMD 2.113.0 and LDC 1.43.0 also passed.
+The consumer intentionally calls the CRT alongside HiGHS to catch duplicate
+symbols in both debug and release builds.
 
 ## Linux x86-64
 
+Run from the extracted HiGHS source directory, then return to the highsd
+checkout for the DUB commands.
+
 ```sh
 prefix=/absolute/path/to/prefix
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX="$prefix" \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DHIGHSINT64=OFF \
+    -DBUILD_SHARED_EXTRAS_LIB=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
+    -DBUILD_CXX_EXE=OFF -DHIPO=OFF -DZLIB=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
+cmake --build build --config Release --parallel 4
+cmake --install build --config Release
+```
+
+```sh
 export HIGHS_INCLUDE_DIR="$prefix/include/highs"
 export LIBRARY_PATH="$prefix/lib:${LIBRARY_PATH:-}"
 export LD_LIBRARY_PATH="$prefix/lib:${LD_LIBRARY_PATH:-}"

@@ -97,6 +97,9 @@ void main(string[] args)
     enforce(c.Highs_versionMajor() == c.HIGHS_VERSION_MAJOR &&
         c.Highs_versionMinor() == c.HIGHS_VERSION_MINOR &&
         c.Highs_versionPatch() == c.HIGHS_VERSION_PATCH, "HiGHS version mismatch");
-    writeln("HiGHS ", c.Highs_versionMajor(), ".", c.Highs_versionMinor(),
-        ".", c.Highs_versionPatch(), " / ", Index.sizeof * 8, "-bit HighsInt");
+    // Exercise the CRT alongside the HiGHS import library. CMake's automatic
+    // DLL exports can otherwise supply a second definition of printf.
+    import core.stdc.stdio : printf;
+    enforce(printf("HiGHS %s / %d-bit HighsInt\n", c.Highs_version(),
+        cast(int) (Index.sizeof * 8)) >= 0, "Cannot print HiGHS version");
 }
