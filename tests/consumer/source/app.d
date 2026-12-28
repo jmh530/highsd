@@ -4,9 +4,30 @@ import highsd;
 import c = highsd.raw;
 import std.exception : enforce;
 import std.stdio : writeln;
+import std.math : abs;
+
+private void checkLp() @safe
+{
+    auto lp = LinearProgram([1], [0], [4], [2], [2], csc([0, 1], [0], [1]));
+    auto result = solve(lp);
+    enforce(result.modelStatus == ModelStatus.optimal && result.hasPrimal &&
+        abs(result.objective - 2) < 1e-8, "Equality LP failed");
+    lp.matrix = csc([0, 2], [0], [1]);
+    enforce(trySolve(lp).status.code == Code.invalidArgument, "Bad terminal offset accepted");
+    try
+    {
+        cast(void) solve(lp);
+        throw new Exception("Expected validation exception");
+    }
+    catch (HighsException e)
+    {
+        enforce(e.status.code == Code.invalidArgument, "Inconsistent checked and throwing APIs");
+    }
+}
 
 void main()
 {
+    checkLp();
     static assert(is(Index == c.HighsInt));
     static assert(!__traits(compiles, Solver(cast(void*) 1)));
     static assert(!__traits(compiles, { Solver.tryCreate(); }));

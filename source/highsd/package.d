@@ -4,6 +4,8 @@ module highsd;
 import c = highsd.raw;
 public import highsd.status;
 public import highsd.solver;
+public import highsd.model;
+public import highsd.result;
 
 /// Signed index type selected by the installed HConfig.h.
 alias Index = c.HighsInt;
