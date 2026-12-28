@@ -50,6 +50,11 @@ enum SolutionStatus : Index
     double objective;
     Index simplexIterations = -1;
     Index ipmIterations = -1;
+    /// Missing MIP counts use -1. Missing bounds and gaps use NaN.
+    long mipNodeCount = -1;
+    double mipDualBound;
+    /// Relative gap as a fraction, only with an incumbent.
+    double mipGap;
 
     /// Whether a feasible point was returned, even if the model is unbounded.
     @property bool hasPrimal() const @safe pure nothrow @nogc

@@ -24,9 +24,9 @@ private enum closed = Status(Code.invalidState, "Solver is closed or moved from"
 /// Output is disabled on creation. Console logging depends on output being enabled.
 enum BoolOption { output, logToConsole }
 /// Time limit in seconds or a primal/dual feasibility tolerance (at least 1e-10).
-enum DoubleOption { timeLimit, primalTolerance, dualTolerance }
+enum DoubleOption { timeLimit, primalTolerance, dualTolerance, mipRelativeGap }
 /// Limits in native index units.
-enum IntOption { simplexIterationLimit }
+enum IntOption { simplexIterationLimit, mipNodeLimit, mipImprovingSolutionLimit }
 
 /// Move-only, thread-confined owner. Use create or tryCreate before use.
 /// A scope exit closes a local owner even when a D exception propagates.
@@ -82,7 +82,7 @@ struct Solver
         handle = null;
     }
 
-    private bool loaded, loadWarning;
+    private bool loaded, loadWarning, mixedInteger;
     private size_t cols, rows;
 
     /// Replace the model. Validation failure preserves the previous model.
@@ -94,6 +94,7 @@ struct Solver
         if (!status.ok) return status;
 
         loaded = false;
+        mixedInteger = model.hasIntegers;
         status = pass(model);
         if (status.ok)
         {
@@ -118,6 +119,15 @@ struct Solver
         const n = cast(Index) p.cost.length;
         const m = cast(Index) p.rowLower.length;
         const nz = cast(Index) p.matrix.values.length;
+        if (mixedInteger)
+        {
+            // VariableType has exactly the imported HighsInt representation.
+            return nativeStatus(native!(c.Highs_passMip)(handle, n, m, nz,
+                c.kHighsMatrixFormatColwise, p.sense, p.offset, p.cost.ptr,
+                p.colLower.ptr, p.colUpper.ptr, p.rowLower.ptr, p.rowUpper.ptr,
+                p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr,
+                cast(const(Index)*) p.integrality.ptr), "Highs_passMip");
+        }
         return nativeStatus(native!(c.Highs_passLp)(handle, n, m, nz,
             c.kHighsMatrixFormatColwise, p.sense, p.offset, p.cost.ptr,
             p.colLower.ptr, p.colUpper.ptr, p.rowLower.ptr, p.rowUpper.ptr,
@@ -150,6 +160,7 @@ struct Solver
         switch (option)
         {
             case DoubleOption.timeLimit: name = "time_limit"; break;
+            case DoubleOption.mipRelativeGap: name = "mip_rel_gap"; break;
             case DoubleOption.primalTolerance:
                 name = "primal_feasibility_tolerance"; minimum = 1e-10; break;
             case DoubleOption.dualTolerance:
@@ -172,6 +183,11 @@ struct Solver
         switch (option)
         {
             case IntOption.simplexIterationLimit: name = "simplex_iteration_limit"; break;
+            case IntOption.mipNodeLimit: name = "mip_max_nodes"; break;
+            case IntOption.mipImprovingSolutionLimit:
+                if (value < 1) return invalid("mip_max_improving_sols");
+                name = "mip_max_improving_sols";
+                break;
             default: return invalid("Unknown integer option");
         }
         if (value < 0 || value > Index.max) return invalid(name);
@@ -275,6 +291,13 @@ struct Solver
         return rc == c.kHighsStatusOk ? value : -1;
     }
 
+    private double doubleInfo(string name)() @trusted @nogc
+    {
+        double value;
+        auto rc = native!(c.Highs_getDoubleInfoValue)(handle, name.ptr, &value);
+        return rc == c.kHighsStatusOk ? value : double.nan;
+    }
+
     private Status run(out SolveInfo info) @trusted @nogc
     {
         auto status = nativeStatus(native!(c.Highs_run)(handle), "Highs_run");
@@ -286,12 +309,25 @@ struct Solver
         if (info.modelStatus == ModelStatus.empty) return status;
 
         const primal = integerInfo!"primal_solution_status"();
-        const dual = integerInfo!"dual_solution_status"();
+        const dual = mixedInteger ? c.kHighsSolutionStatusNone : integerInfo!"dual_solution_status"();
         if (primal < 0 || dual < 0)
             return Status(Code.nativeError, "Solution status unavailable");
         info.primalStatus = cast(SolutionStatus) primal;
         info.dualStatus = cast(SolutionStatus) dual;
-        info.basisValid = integerInfo!"basis_validity"() == c.kHighsBasisValidityValid;
+        if (mixedInteger)
+        {
+            long nodes;
+            // HiGHS initializes the MIP bound to zero even before a MIP run.
+            // Use its negative node-count sentinel to distinguish this case.
+            if (native!(c.Highs_getInt64InfoValue)(handle, "mip_node_count", &nodes)
+                    == c.kHighsStatusOk && nodes >= 0)
+            {
+                info.mipNodeCount = nodes;
+                info.mipDualBound = doubleInfo!"mip_dual_bound"();
+                if (info.hasPrimal) info.mipGap = doubleInfo!"mip_gap"();
+            }
+        }
+        else info.basisValid = integerInfo!"basis_validity"() == c.kHighsBasisValidityValid;
         info.simplexIterations = integerInfo!"simplex_iteration_count"();
         info.ipmIterations = integerInfo!"ipm_iteration_count"();
         if (info.hasPrimal) info.objective = native!(c.Highs_getObjectiveValue)(handle);
@@ -568,4 +604,81 @@ version (unittest)
     assert(solver.solve().modelStatus == ModelStatus.optimal);
     solver.close();
     assert(solver.trySetPresolve("on").code == Code.invalidState);
+}
+
+@safe unittest
+{
+    auto mip = exampleLP();
+    mip.sense = Sense.maximize;
+    mip.integrality = [VariableType.integer];
+    assert(trySolve(mip).status.code == Code.invalidArgument);
+    mip.integrality = [VariableType.integer, cast(VariableType) 2];
+    assert(!validate(mip).ok);
+    mip.integrality = [VariableType.integer, VariableType.integer];
+    auto r = solve(mip);
+    assert(r.hasPrimal && r.modelStatus == ModelStatus.optimal);
+    assert(!r.hasDual && !r.colDual.length && !r.rowDual.length);
+    assert(abs(r.objective - 12) < 1e-8 && abs(r.mipDualBound - 12) < 1e-8);
+    assert(r.mipNodeCount >= 0 && abs(r.mipGap) < 1e-8);
+    import std.math : round;
+    foreach (i, v; r.colValue)
+    {
+        assert(abs(v - round(v)) < 1e-8);
+        assert(v >= mip.colLower[i] - 1e-8 && v <= mip.colUpper[i] + 1e-8);
+    }
+    foreach (i, v; r.rowValue)
+        assert(v >= mip.rowLower[i] - 1e-8 && v <= mip.rowUpper[i] + 1e-8);
+
+    auto mixed = LinearProgram([2, 1], [0, 0], [1, 1], [0], [1.5],
+        csc([0, 1, 2], [0, 0], [1, 1]), Sense.maximize,
+        integrality: [VariableType.integer, VariableType.continuous]);
+    auto m = solve(mixed);
+    assert(abs(m.colValue[0] - 1) < 1e-8 && abs(m.colValue[1] - 0.5) < 1e-8);
+}
+
+@safe unittest
+{
+    // Three knapsack constraints. Stopping after one improving solution
+    // leaves a feasible incumbent and a strictly better bound in 1.16.1.
+    enum n = 50;
+    Index[n + 1] starts;
+    Index[3 * n] indices;
+    double[3 * n] values;
+    double[n] costs, lower = 0, upper = 1;
+    VariableType[n] types = VariableType.integer;
+    foreach (j; 0 .. n)
+    {
+        starts[j] = 3 * j;
+        costs[j] = (7 * j + 5) % 19 + 1;
+        foreach (i; 0 .. 3)
+        {
+            indices[3 * j + i] = i;
+            values[3 * j + i] = (j * (13 + 4 * i) + 4 + 5 * i) % 23 + 1;
+        }
+    }
+    starts[n] = 3 * n;
+    auto mip = LinearProgram(costs[], lower[], upper[], [0, 0, 0], [250, 250, 250],
+        csc(starts[], indices[], values[]), Sense.maximize, integrality: types[]);
+    auto solver = Solver.create();
+    solver.setPresolve("off");
+    solver.setOption(IntOption.mipImprovingSolutionLimit, 1);
+    solver.load(mip);
+    auto limited = solver.trySolve();
+    assert(limited.status.code == Code.warning);
+    auto r = limited.value;
+    assert(r.modelStatus == ModelStatus.solutionLimit && r.hasPrimal && !r.hasDual);
+    assert(r.colValue.length == n && r.mipDualBound > r.objective && r.mipGap > 0);
+    foreach (v; r.rowValue) assert(v <= 250 + 1e-8);
+    double cost = 0;
+    foreach (i, v; r.colValue) cost += v * mip.cost[i];
+    assert(abs(cost - r.objective) < 1e-8);
+    solver.setOption(IntOption.mipImprovingSolutionLimit, Index.max);
+    double[n] x, dual = 55;
+    auto info = solver.solveInto(SolveBuffers(x[], null, dual[]));
+    assert(info.modelStatus == ModelStatus.optimal && !info.hasDual);
+    assert(abs(info.objective - 326) < 1e-8 && dual[0] == 55);
+    assert(r.objective < info.objective);
+    solver.load(exampleLP());
+    auto lp = solver.solve();
+    assert(lp.hasDual && lp.mipNodeCount == -1 && isNaN(lp.mipGap));
 }

@@ -29,6 +29,13 @@ Csc csc(return scope const(Index)[] starts, return scope const(Index)[] indices,
     return Csc(starts, indices, values);
 }
 
+/// Native integrality. A binary variable is an integer with bounds [0, 1].
+enum VariableType : Index
+{
+    continuous = c.kHighsVarTypeContinuous,
+    integer = c.kHighsVarTypeInteger
+}
+
 /// Optimize cost' x + offset subject to column bounds and rowLower <= A x <= rowUpper.
 /// Storage must remain alive and unchanged until load or the one-shot call returns.
 struct LinearProgram
@@ -41,6 +48,15 @@ struct LinearProgram
     Csc matrix;
     Sense sense = Sense.minimize;
     double offset = 0;
+    /// Empty for LP, otherwise one type per column.
+    const(VariableType)[] integrality;
+
+    package bool hasIntegers() const @safe pure nothrow @nogc
+    {
+        foreach (kind; integrality)
+            if (kind == VariableType.integer) return true;
+        return false;
+    }
 }
 
 package bool validBounds(double lo, double hi) @safe pure nothrow @nogc
@@ -103,6 +119,14 @@ Status validate(scope const LinearProgram model) @safe pure nothrow @nogc
     if (model.sense != Sense.minimize && model.sense != Sense.maximize)
         return invalid("Invalid objective sense");
     if (!isFinite(model.offset)) return invalid("Nonfinite objective offset");
+    if (model.integrality.length)
+    {
+        if (model.integrality.length != n || !aligned(model.integrality))
+            return invalid("Expected one variable type per column");
+        foreach (kind; model.integrality)
+            if (kind != VariableType.continuous && kind != VariableType.integer)
+                return invalid("Unknown variable type");
+    }
     foreach (j, cost; model.cost)
     {
         if (!isFinite(cost)) return invalid("Nonfinite objective coefficient");
