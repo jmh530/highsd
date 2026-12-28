@@ -117,6 +117,69 @@ struct Solver
             p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr), "Highs_passLp");
     }
 
+    /// Update one column without resubmitting the matrix.
+    Status tryChangeColBounds(size_t col, double lower, double upper) @trusted @nogc
+    {
+        auto status = ready();
+        if (!status.ok) return status;
+        if (col >= cols || !validBounds(lower, upper)) return invalid("Invalid column or bounds");
+        return nativeStatus(native!(c.Highs_changeColBounds)(handle, cast(Index) col, lower, upper),
+            "Highs_changeColBounds");
+    }
+
+    /// ditto
+    void changeColBounds(size_t col, double lower, double upper) @safe
+    {
+        tryChangeColBounds(col, lower, upper).orThrow();
+    }
+
+    /// Change one constraint. Equal bounds impose an equality.
+    Status tryChangeRowBounds(size_t row, double lower, double upper) @trusted @nogc
+    {
+        auto status = ready();
+        if (!status.ok) return status;
+        if (row >= rows || !validBounds(lower, upper)) return invalid("Invalid row or bounds");
+        return nativeStatus(native!(c.Highs_changeRowBounds)(handle, cast(Index) row, lower, upper),
+            "Highs_changeRowBounds");
+    }
+
+    /// ditto
+    void changeRowBounds(size_t row, double lower, double upper) @safe
+    {
+        tryChangeRowBounds(row, lower, upper).orThrow();
+    }
+
+    /// Replace a linear objective coefficient.
+    Status tryChangeColCost(size_t col, double cost) @trusted @nogc
+    {
+        import std.math : isFinite;
+        auto status = ready();
+        if (!status.ok) return status;
+        if (col >= cols || !isFinite(cost)) return invalid("Invalid column or cost");
+        return nativeStatus(native!(c.Highs_changeColCost)(handle, cast(Index) col, cost),
+            "Highs_changeColCost");
+    }
+
+    /// ditto
+    void changeColCost(size_t col, double cost) @safe
+    {
+        tryChangeColCost(col, cost).orThrow();
+    }
+
+    /// Switch between minimization and maximization.
+    Status tryChangeSense(Sense sense) @trusted @nogc
+    {
+        auto status = ready();
+        if (!status.ok) return status;
+        if (sense != Sense.minimize && sense != Sense.maximize)
+            return invalid("Invalid objective sense");
+        return nativeStatus(native!(c.Highs_changeObjectiveSense)(handle, sense),
+            "Highs_changeObjectiveSense");
+    }
+
+    /// ditto
+    void changeSense(Sense sense) @safe { tryChangeSense(sense).orThrow(); }
+
     private Status ready() const @safe nothrow @nogc
     {
         if (!isOpen) return closed;
@@ -155,14 +218,45 @@ struct Solver
         return status;
     }
 
-    // The caller exclusively owns these exact-sized output slices. HiGHS
-    // writes synchronously and skips null destinations.
-    private Status extract(scope double[] x, scope double[] ax,
-        scope double[] reduced, scope double[] prices) @trusted @nogc
+    // Only validated, disjoint destinations reach this point. HiGHS skips
+    // null pointers, writes synchronously and retains no pointers.
+    private Status extract(scope SolveBuffers b, ref SolveInfo info, Status status)
+        @trusted @nogc
     {
-        return nativeStatus(native!(c.Highs_getSolution)(handle,
-            x.length ? x.ptr : null, reduced.length ? reduced.ptr : null,
-            ax.length ? ax.ptr : null, prices.length ? prices.ptr : null), "Highs_getSolution");
+        if (!info.hasPrimal) return status;
+        if (!info.hasDual)
+        {
+            b.colDual = null;
+            b.rowDual = null;
+        }
+        if (!b.colValue.length && !b.rowValue.length && !b.colDual.length && !b.rowDual.length)
+            return status;
+        auto read = nativeStatus(native!(c.Highs_getSolution)(handle,
+            b.colValue.length ? b.colValue.ptr : null, b.colDual.length ? b.colDual.ptr : null,
+            b.rowValue.length ? b.rowValue.ptr : null, b.rowDual.length ? b.rowDual.ptr : null),
+            "Highs_getSolution");
+        if (read.code == Code.warning) info.warning = true;
+        return read.code == Code.success ? status : read;
+    }
+
+    /// Run with caller storage. Validation errors leave all buffers untouched.
+    /// Unavailable components are never written. Inspect hasPrimal and hasDual.
+    Checked!SolveInfo trySolveInto(scope SolveBuffers buffers) @safe @nogc
+    {
+        auto status = ready();
+        if (!status.ok) return Checked!SolveInfo(status);
+        if (!buffers.valid(cols, rows))
+            return Checked!SolveInfo(invalid("Expected exact, aligned, disjoint solution buffers"));
+        SolveInfo info;
+        status = run(info);
+        if (status.ok) status = extract(buffers, info, status);
+        return Checked!SolveInfo(status, status.ok ? info : SolveInfo.init);
+    }
+
+    /// Throw HighsException on a failed operation. Optimization limits are outcomes.
+    SolveInfo solveInto(scope SolveBuffers buffers) @safe
+    {
+        return trySolveInto(buffers).orThrow();
     }
 
     /// Run and allocate only available solution vectors.
@@ -182,8 +276,9 @@ struct Solver
                 result.colDual = new double[cols];
                 result.rowDual = new double[rows];
             }
-            auto read = extract(result.colValue, result.rowValue, result.colDual, result.rowDual);
-            if (!read.ok) return Checked!SolveResult(read);
+            status = extract(SolveBuffers(result.colValue, result.rowValue,
+                result.colDual, result.rowDual), result.info, status);
+            if (!status.ok) return Checked!SolveResult(status);
         }
         return Checked!SolveResult(status, result);
     }
@@ -294,4 +389,73 @@ version (unittest)
     auto u = solve(unbounded);
     assert(u.modelStatus == ModelStatus.unbounded);
     assert(u.hasPrimal && u.colValue[0] >= 0 && !u.hasDual);
+}
+
+@safe unittest
+{
+    import core.lifetime : move;
+    auto lp = exampleLP();
+    double[2] cost = [1, 1];
+    lp.cost = cost[];
+    auto source = Solver.create();
+    source.load(lp);
+    cost[] = -10;
+    auto solver = move(source);
+    assert(source.tryChangeColBounds(0, 0, 1).code == Code.invalidState);
+    auto original = solver.solve();
+    assert(abs(original.objective - 5.75) < 1e-8);
+    solver.changeColBounds(1, 1, 2);
+    double[2] x, reduced;
+    double[3] ax, prices;
+    auto revised = solver.solveInto(SolveBuffers(x[], ax[], reduced[], prices[]));
+    assert(revised.hasDual && abs(revised.objective - 6) < 1e-8);
+    assert(abs(x[0] - 1) < 1e-8 && abs(x[1] - 2) < 1e-8);
+    assert(abs(ax[1] - 5) < 1e-8 && abs(prices[1] - 1) < 1e-8);
+    assert(abs(reduced[1] + 1) < 1e-8);
+    solver.changeColBounds(1, 1, double.infinity);
+    solver.changeSense(Sense.maximize);
+    assert(abs(solver.solve().objective - 12.5) < 1e-8);
+    solver.changeRowBounds(0, 2, 2);
+    solver.changeColCost(0, 2);
+    assert(abs(solver.solve().objective - 13) < 1e-8);
+    assert(!solver.tryChangeColCost(size_t.max, 1).ok);
+    assert(!solver.tryChangeColBounds(2, 0, 1).ok);
+    assert(!solver.tryChangeRowBounds(0, double.nan, 2).ok);
+    assert(!solver.tryChangeRowBounds(3, 1, 2).ok);
+    solver.close();
+    assert(abs(original.objective - 5.75) < 1e-8 && abs(original.colValue[1] - 2.25) < 1e-8);
+}
+
+@safe unittest
+{
+    auto solver = Solver.create();
+    solver.load(exampleLP());
+    double[5] data = 99;
+    foreach (bad; [SolveBuffers(data[0 .. 1]), SolveBuffers(data[0 .. 2], data[1 .. 4]),
+        SolveBuffers(data[0 .. 2], null, data[0 .. 2]), SolveBuffers(null, data[])])
+    {
+        assert(solver.trySolveInto(bad).status.code == Code.invalidArgument);
+        assertThrown!HighsException(cast(void) solver.solveInto(bad));
+        foreach (x; data) assert(x == 99);
+    }
+    auto info = solver.solveInto(SolveBuffers(data[0 .. 2], data[2 .. 5]));
+    assert(info.hasPrimal && abs(data[0] - 0.5) < 1e-8 && abs(data[4] - 6) < 1e-8);
+    solver.changeRowBounds(0, 100, 100);
+    auto infeasible = solver.solveInto(SolveBuffers(data[0 .. 2], data[2 .. 5]));
+    assert(!infeasible.hasPrimal && abs(data[0] - 0.5) < 1e-8);
+}
+
+@safe @nogc unittest
+{
+    double[1] cost = [1], lower = [1], upper = [2], x;
+    Index[2] offsets = [0, 0];
+    auto owner = Solver.tryCreate();
+    auto status = owner.value.tryLoad(LinearProgram(cost[], lower[], upper[], null, null,
+        csc(offsets[], null, null)));
+    assert(status.ok);
+    auto first = owner.value.trySolveInto(SolveBuffers(x[]));
+    assert(first.status.ok && first.value.hasPrimal && x[0] == 1);
+    assert(owner.value.tryChangeColCost(0, -1).ok);
+    auto next = owner.value.trySolveInto(SolveBuffers(x[]));
+    assert(next.status.ok && x[0] == 2);
 }

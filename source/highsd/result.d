@@ -75,3 +75,36 @@ enum SolutionStatus : Index
     double[] colDual;
     double[] rowDual;
 }
+
+/// Optional output destinations for Solver.solveInto. A zero-length slice
+/// skips that component. Supply exact, nonoverlapping sizes for all others.
+struct SolveBuffers
+{
+    double[] colValue;
+    double[] rowValue;
+    double[] colDual;
+    double[] rowDual;
+
+    package bool valid(size_t cols, size_t rows) const @safe nothrow @nogc
+    {
+        import highsd.model : aligned;
+        if ((colValue.length && colValue.length != cols) || (colDual.length && colDual.length != cols) ||
+            (rowValue.length && rowValue.length != rows) || (rowDual.length && rowDual.length != rows))
+            return false;
+        foreach (i, a; this.tupleof)
+        {
+            if (!aligned(a)) return false;
+            foreach (b; this.tupleof[0 .. i])
+                if (overlap(a, b)) return false;
+        }
+        return true;
+    }
+
+    private static bool overlap(scope const(double)[] a, scope const(double)[] b)
+        @trusted nothrow @nogc
+    {
+        if (!a.length || !b.length) return false;
+        const x = cast(size_t) a.ptr, y = cast(size_t) b.ptr;
+        return x <= y ? y - x < a.length * double.sizeof : x - y < b.length * double.sizeof;
+    }
+}
