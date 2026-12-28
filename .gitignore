@@ -4,6 +4,7 @@
 /highsd-test-*
 /highsd.lib
 /libhighsd.a
+/docs-generated/
 *.pdb
 *.obj
 *.o

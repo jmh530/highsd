@@ -53,9 +53,20 @@ export LD_LIBRARY_PATH="$prefix/lib:${LD_LIBRARY_PATH:-}"
 dub test --compiler=ldc2 --skip-registry=all
 ```
 
-If using pkg-config, add the installation's `lib/pkgconfig` to
-`PKG_CONFIG_PATH`. The upstream `pkg-config --variable=includedir highs`
-already includes the final `highs` directory.
+With pkg-config, select the matching installation before running DUB.
+The upstream includedir already includes the final `highs` directory.
+Check that both paths point to the same prefix. The generated `highs.pc`
+contains absolute paths and moving the installation can leave stale flags.
+
+```sh
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+export HIGHS_INCLUDE_DIR="$(pkg-config --variable=includedir highs)"
+pkg-config --cflags --libs highs
+```
+
+When using a distribution package, verify it supplies the complete header tree
+and shared library for the same release. A Windows installation cannot serve
+as a WSL installation.
 
 ## How the import works
 

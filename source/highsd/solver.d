@@ -23,7 +23,7 @@ private enum closed = Status(Code.invalidState, "Solver is closed or moved from"
 
 /// Output is disabled on creation. Console logging depends on output being enabled.
 enum BoolOption { output, logToConsole }
-/// Time limit in seconds or a primal/dual feasibility tolerance (at least 1e-10).
+/// Seconds, primal/dual feasibility tolerance (at least 1e-10), or fractional MIP gap.
 enum DoubleOption { timeLimit, primalTolerance, dualTolerance, mipRelativeGap }
 /// Limits in native index units.
 enum IntOption { simplexIterationLimit, mipNodeLimit, mipImprovingSolutionLimit }
@@ -205,7 +205,7 @@ struct Solver
     /// ditto
     void setOption(BoolOption option, bool value) @safe { trySetOption(option, value).orThrow(); }
 
-    /// Set time in seconds or a feasibility tolerance.
+    /// Set a time limit, feasibility tolerance or relative MIP gap.
     Status trySetOption(DoubleOption option, double value) @trusted @nogc
     {
         if (!isOpen) return closed;
@@ -229,7 +229,8 @@ struct Solver
     /// ditto
     void setOption(DoubleOption option, double value) @safe { trySetOption(option, value).orThrow(); }
 
-    /// Set a nonnegative iteration limit. Index.max restores the native default.
+    /// Set a nonnegative iteration or node limit, or an improving solution limit
+    /// of at least one. Index.max restores the native default.
     Status trySetOption(IntOption option, long value) @trusted @nogc
     {
         if (!isOpen) return closed;
@@ -430,6 +431,16 @@ struct Solver
         return trySolveInto(buffers).orThrow();
     }
 
+    ///
+    @safe unittest
+    {
+        auto solver = Solver.create();
+        solver.load(LinearProgram([1], [0], [4], [2], [3], csc([0, 1], [0], [1])));
+        double[1] x;
+        auto result = solver.solveInto(SolveBuffers(colValue: x[]));
+        assert(result.hasPrimal && x[0] == 2);
+    }
+
     /// Run and allocate only available solution vectors.
     Checked!SolveResult trySolve() @safe
     {
@@ -460,7 +471,6 @@ struct Solver
     ~this() @safe nothrow @nogc { close(); }
 }
 
-///
 @safe unittest
 {
     import core.lifetime : move;
@@ -507,6 +517,17 @@ SolveResult solve(Model)(scope const Model model) @safe
     if (is(Model == LinearProgram) || is(Model == QuadraticProgram))
 {
     return trySolve(model).orThrow();
+}
+
+/// Choose at most one of two binary variables.
+@safe unittest
+{
+    auto mip = LinearProgram([1, 2], [0, 0], [1, 1], [0], [1],
+        csc([0, 1, 2], [0, 0], [1, 1]), Sense.maximize,
+        integrality: [VariableType.integer, VariableType.integer]);
+    auto result = solve(mip);
+    assert(result.modelStatus == ModelStatus.optimal);
+    assert(result.hasPrimal && result.objective == 2);
 }
 
 version (unittest)
@@ -783,7 +804,7 @@ version (unittest)
     assert(lp.hasDual && lp.mipNodeCount == -1 && isNaN(lp.mipGap));
 }
 
-/// Include each off-diagonal coefficient only once.
+// Include each off-diagonal coefficient only once.
 @safe unittest
 {
     auto linear = LinearProgram([-4, -5], [0, 0], [double.infinity, double.infinity],
