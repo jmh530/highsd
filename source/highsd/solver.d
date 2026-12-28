@@ -32,7 +32,22 @@ enum IntOption { simplexIterationLimit, mipNodeLimit, mipImprovingSolutionLimit 
 /// A scope exit closes a local owner even when a D exception propagates.
 struct Solver
 {
-    private void* handle;
+    private struct State
+    {
+        void* handle;
+        bool loaded, loadWarning, mixedInteger, quadratic;
+        size_t cols, rows;
+    }
+
+    // Private fields alone are writable via .tupleof in @safe code. Overlapping
+    // two pointer-bearing types prevents safe access to either field. Only
+    // state is ever active. Keep the dimensions and owner inseparable.
+    private union
+    {
+        State state;
+        int* inaccessible;
+    }
+
     // Suppress aggregate initialization from an arbitrary pointer.
     @disable this(void*);
     @disable this(this);
@@ -58,7 +73,7 @@ struct Solver
             result.status = nativeStatus(native!(c.Highs_setBoolOptionValue)(h, "output_flag", 0),
                 "output_flag");
 
-        if (result.status.ok) result.value.handle = h;
+        if (result.status.ok) result.value.state.handle = h;
         else native!(c.Highs_destroy)(h);
         return result;
     }
@@ -70,20 +85,29 @@ struct Solver
     }
 
     /// False after close or ownership transfer.
-    @property bool isOpen() const @safe nothrow @nogc
+    @property bool isOpen() const @trusted nothrow @nogc
     {
-        return handle !is null;
+        return state.handle !is null;
+    }
+
+    /// Loaded dimensions, both zero while there is no usable model.
+    @property size_t numCols() const @trusted nothrow @nogc
+    {
+        return state.loaded ? state.cols : 0;
+    }
+
+    /// ditto
+    @property size_t numRows() const @trusted nothrow @nogc
+    {
+        return state.loaded ? state.rows : 0;
     }
 
     /// Release the native owner once. Safe to repeat.
     void close() @trusted nothrow @nogc
     {
-        if (handle !is null) native!(c.Highs_destroy)(handle);
-        handle = null;
+        if (state.handle !is null) native!(c.Highs_destroy)(state.handle);
+        state = State.init;
     }
-
-    private bool loaded, loadWarning, mixedInteger, quadratic;
-    private size_t cols, rows;
 
     /// Replace the model. Validation failure preserves the previous model.
     /// After a native load error a successful load is required before solving.
@@ -105,18 +129,18 @@ struct Solver
         return loadValidated(model.linear, model.hessian);
     }
 
-    private Status loadValidated(scope const LinearProgram model, scope const Csc q) @safe @nogc
+    private Status loadValidated(scope const LinearProgram model, scope const Csc q) @trusted @nogc
     {
-        loaded = false;
-        mixedInteger = model.hasIntegers;
-        quadratic = q.starts.length != 0;
+        state.loaded = false;
+        state.mixedInteger = model.hasIntegers;
+        state.quadratic = q.starts.length != 0;
         auto status = pass(model, q);
         if (status.ok)
         {
-            cols = model.cost.length;
-            rows = model.rowLower.length;
-            loaded = true;
-            loadWarning = status.code == Code.warning;
+            state.cols = model.cost.length;
+            state.rows = model.rowLower.length;
+            state.loaded = true;
+            state.loadWarning = status.code == Code.warning;
         }
         return status;
     }
@@ -140,25 +164,25 @@ struct Solver
         const n = cast(Index) p.cost.length;
         const m = cast(Index) p.rowLower.length;
         const nz = cast(Index) p.matrix.values.length;
-        if (quadratic)
+        if (state.quadratic)
         {
-            return nativeStatus(native!(c.Highs_passModel)(handle, n, m, nz,
+            return nativeStatus(native!(c.Highs_passModel)(state.handle, n, m, nz,
                 cast(Index) q.values.length, c.kHighsMatrixFormatColwise,
                 c.kHighsHessianFormatTriangular, p.sense, p.offset, p.cost.ptr,
                 p.colLower.ptr, p.colUpper.ptr, p.rowLower.ptr, p.rowUpper.ptr,
                 p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr,
                 q.starts.ptr, q.indices.ptr, q.values.ptr, null), "Highs_passModel");
         }
-        if (mixedInteger)
+        if (state.mixedInteger)
         {
             // VariableType has exactly the imported HighsInt representation.
-            return nativeStatus(native!(c.Highs_passMip)(handle, n, m, nz,
+            return nativeStatus(native!(c.Highs_passMip)(state.handle, n, m, nz,
                 c.kHighsMatrixFormatColwise, p.sense, p.offset, p.cost.ptr,
                 p.colLower.ptr, p.colUpper.ptr, p.rowLower.ptr, p.rowUpper.ptr,
                 p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr,
                 cast(const(Index)*) p.integrality.ptr), "Highs_passMip");
         }
-        return nativeStatus(native!(c.Highs_passLp)(handle, n, m, nz,
+        return nativeStatus(native!(c.Highs_passLp)(state.handle, n, m, nz,
             c.kHighsMatrixFormatColwise, p.sense, p.offset, p.cost.ptr,
             p.colLower.ptr, p.colUpper.ptr, p.rowLower.ptr, p.rowUpper.ptr,
             p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr), "Highs_passLp");
@@ -175,7 +199,7 @@ struct Solver
             case BoolOption.logToConsole: name = "log_to_console"; break;
             default: return invalid("Unknown boolean option");
         }
-        return nativeStatus(native!(c.Highs_setBoolOptionValue)(handle, name.ptr, value), name);
+        return nativeStatus(native!(c.Highs_setBoolOptionValue)(state.handle, name.ptr, value), name);
     }
 
     /// ditto
@@ -199,7 +223,7 @@ struct Solver
         }
         if (!(value >= minimum) || (value == double.infinity && option != DoubleOption.timeLimit))
             return invalid(name);
-        return nativeStatus(native!(c.Highs_setDoubleOptionValue)(handle, name.ptr, value), name);
+        return nativeStatus(native!(c.Highs_setDoubleOptionValue)(state.handle, name.ptr, value), name);
     }
 
     /// ditto
@@ -221,7 +245,7 @@ struct Solver
             default: return invalid("Unknown integer option");
         }
         if (value < 0 || value > Index.max) return invalid(name);
-        return nativeStatus(native!(c.Highs_setIntOptionValue)(handle, name.ptr, cast(Index) value), name);
+        return nativeStatus(native!(c.Highs_setIntOptionValue)(state.handle, name.ptr, cast(Index) value), name);
     }
 
     /// ditto
@@ -236,7 +260,7 @@ struct Solver
         else if (value == "off") mode = "off";
         else if (value == "choose") mode = "choose";
         else return invalid("Expected presolve on, off or choose");
-        return nativeStatus(native!(c.Highs_setStringOptionValue)(handle, "presolve", mode.ptr),
+        return nativeStatus(native!(c.Highs_setStringOptionValue)(state.handle, "presolve", mode.ptr),
             "presolve");
     }
 
@@ -248,8 +272,8 @@ struct Solver
     {
         auto status = ready();
         if (!status.ok) return status;
-        if (col >= cols || !validBounds(lower, upper)) return invalid("Invalid column or bounds");
-        return nativeStatus(native!(c.Highs_changeColBounds)(handle, cast(Index) col, lower, upper),
+        if (col >= state.cols || !validBounds(lower, upper)) return invalid("Invalid column or bounds");
+        return nativeStatus(native!(c.Highs_changeColBounds)(state.handle, cast(Index) col, lower, upper),
             "Highs_changeColBounds");
     }
 
@@ -264,8 +288,8 @@ struct Solver
     {
         auto status = ready();
         if (!status.ok) return status;
-        if (row >= rows || !validBounds(lower, upper)) return invalid("Invalid row or bounds");
-        return nativeStatus(native!(c.Highs_changeRowBounds)(handle, cast(Index) row, lower, upper),
+        if (row >= state.rows || !validBounds(lower, upper)) return invalid("Invalid row or bounds");
+        return nativeStatus(native!(c.Highs_changeRowBounds)(state.handle, cast(Index) row, lower, upper),
             "Highs_changeRowBounds");
     }
 
@@ -281,8 +305,8 @@ struct Solver
         import std.math : isFinite;
         auto status = ready();
         if (!status.ok) return status;
-        if (col >= cols || !isFinite(cost)) return invalid("Invalid column or cost");
-        return nativeStatus(native!(c.Highs_changeColCost)(handle, cast(Index) col, cost),
+        if (col >= state.cols || !isFinite(cost)) return invalid("Invalid column or cost");
+        return nativeStatus(native!(c.Highs_changeColCost)(state.handle, cast(Index) col, cost),
             "Highs_changeColCost");
     }
 
@@ -297,19 +321,19 @@ struct Solver
     {
         auto status = ready();
         if (!status.ok) return status;
-        if (sense != Sense.minimize && (sense != Sense.maximize || quadratic))
+        if (sense != Sense.minimize && (sense != Sense.maximize || state.quadratic))
             return invalid("Invalid objective sense");
-        return nativeStatus(native!(c.Highs_changeObjectiveSense)(handle, sense),
+        return nativeStatus(native!(c.Highs_changeObjectiveSense)(state.handle, sense),
             "Highs_changeObjectiveSense");
     }
 
     /// ditto
     void changeSense(Sense sense) @safe { tryChangeSense(sense).orThrow(); }
 
-    private Status ready() const @safe nothrow @nogc
+    private Status ready() const @trusted nothrow @nogc
     {
         if (!isOpen) return closed;
-        if (!loaded) return Status(Code.invalidState, "Load a model before solving");
+        if (!state.loaded) return Status(Code.invalidState, "Load a model before solving");
         return success;
     }
 
@@ -317,39 +341,39 @@ struct Solver
     private Index integerInfo(string name)() @trusted @nogc
     {
         Index value;
-        auto rc = native!(c.Highs_getIntInfoValue)(handle, name.ptr, &value);
+        auto rc = native!(c.Highs_getIntInfoValue)(state.handle, name.ptr, &value);
         return rc == c.kHighsStatusOk ? value : -1;
     }
 
     private double doubleInfo(string name)() @trusted @nogc
     {
         double value;
-        auto rc = native!(c.Highs_getDoubleInfoValue)(handle, name.ptr, &value);
+        auto rc = native!(c.Highs_getDoubleInfoValue)(state.handle, name.ptr, &value);
         return rc == c.kHighsStatusOk ? value : double.nan;
     }
 
     private Status run(out SolveInfo info) @trusted @nogc
     {
-        auto status = nativeStatus(native!(c.Highs_run)(handle), "Highs_run");
+        auto status = nativeStatus(native!(c.Highs_run)(state.handle), "Highs_run");
         if (!status.ok) return status;
-        if (loadWarning && status.code == Code.success)
+        if (state.loadWarning && status.code == Code.success)
             status = Status(Code.warning, "HiGHS model load");
         info.warning = status.code == Code.warning;
-        info.modelStatus = cast(ModelStatus) native!(c.Highs_getModelStatus)(handle);
+        info.modelStatus = cast(ModelStatus) native!(c.Highs_getModelStatus)(state.handle);
         if (info.modelStatus == ModelStatus.empty) return status;
 
         const primal = integerInfo!"primal_solution_status"();
-        const dual = mixedInteger ? c.kHighsSolutionStatusNone : integerInfo!"dual_solution_status"();
+        const dual = state.mixedInteger ? c.kHighsSolutionStatusNone : integerInfo!"dual_solution_status"();
         if (primal < 0 || dual < 0)
             return Status(Code.nativeError, "Solution status unavailable");
         info.primalStatus = cast(SolutionStatus) primal;
         info.dualStatus = cast(SolutionStatus) dual;
-        if (mixedInteger)
+        if (state.mixedInteger)
         {
             long nodes;
             // HiGHS initializes the MIP bound to zero even before a MIP run.
             // Use its negative node-count sentinel to distinguish this case.
-            if (native!(c.Highs_getInt64InfoValue)(handle, "mip_node_count", &nodes)
+            if (native!(c.Highs_getInt64InfoValue)(state.handle, "mip_node_count", &nodes)
                     == c.kHighsStatusOk && nodes >= 0)
             {
                 info.mipNodeCount = nodes;
@@ -360,8 +384,8 @@ struct Solver
         else info.basisValid = integerInfo!"basis_validity"() == c.kHighsBasisValidityValid;
         info.simplexIterations = integerInfo!"simplex_iteration_count"();
         info.ipmIterations = integerInfo!"ipm_iteration_count"();
-        if (quadratic) info.qpIterations = integerInfo!"qp_iteration_count"();
-        if (info.hasPrimal) info.objective = native!(c.Highs_getObjectiveValue)(handle);
+        if (state.quadratic) info.qpIterations = integerInfo!"qp_iteration_count"();
+        if (info.hasPrimal) info.objective = native!(c.Highs_getObjectiveValue)(state.handle);
         return status;
     }
 
@@ -378,7 +402,7 @@ struct Solver
         }
         if (!b.colValue.length && !b.rowValue.length && !b.colDual.length && !b.rowDual.length)
             return status;
-        auto read = nativeStatus(native!(c.Highs_getSolution)(handle,
+        auto read = nativeStatus(native!(c.Highs_getSolution)(state.handle,
             b.colValue.length ? b.colValue.ptr : null, b.colDual.length ? b.colDual.ptr : null,
             b.rowValue.length ? b.rowValue.ptr : null, b.rowDual.length ? b.rowDual.ptr : null),
             "Highs_getSolution");
@@ -392,7 +416,7 @@ struct Solver
     {
         auto status = ready();
         if (!status.ok) return Checked!SolveInfo(status);
-        if (!buffers.valid(cols, rows))
+        if (!buffers.valid(numCols, numRows))
             return Checked!SolveInfo(invalid("Expected exact, aligned, disjoint solution buffers"));
         SolveInfo info;
         status = run(info);
@@ -416,12 +440,12 @@ struct Solver
         if (!status.ok) return Checked!SolveResult(status);
         if (result.hasPrimal)
         {
-            result.colValue = new double[cols];
-            result.rowValue = new double[rows];
+            result.colValue = new double[numCols];
+            result.rowValue = new double[numRows];
             if (result.hasDual)
             {
-                result.colDual = new double[cols];
-                result.rowDual = new double[rows];
+                result.colDual = new double[numCols];
+                result.rowDual = new double[numRows];
             }
             status = extract(SolveBuffers(result.colValue, result.rowValue,
                 result.colDual, result.rowDual), result.info, status);

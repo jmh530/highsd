@@ -30,6 +30,10 @@ void main()
     checkLp();
     static assert(is(Index == c.HighsInt));
     static assert(!__traits(compiles, Solver(cast(void*) 1)));
+    static assert(!__traits(compiles, () @safe { Solver s; auto state = s.tupleof[0]; }));
+    static assert(!__traits(compiles, () @safe { Solver s; s.tupleof[1] = null; }));
+    static assert(!__traits(compiles, () @safe { Solver s; s.tupleof[0].cols = 0; }));
+    static assert(!__traits(compiles, () @safe { Solver a, b; b = a; }));
     static assert(!__traits(compiles, { Solver.tryCreate(); }));
     auto owned = Solver.create();
     enforce(owned.isOpen, "Missing solver");
