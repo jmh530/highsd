@@ -1,4 +1,13 @@
-/// Exclusive ownership of a HiGHS instance.
+/// Solve a single model or reuse a HiGHS solver across related problems.
+///
+/// Use `solve(model)` for a snapshot. Use `Solver.create()` when you want
+/// to set options, revise a loaded model or write into your own arrays.
+/// The `try` forms return a status for argument, state and native API errors.
+/// The other forms raise `HighsException` for the same failures.
+///
+/// See_Also:
+/// $(LINK2 package.html, Getting started) · $(LINK2 model.html, Models) ·
+/// $(LINK2 result.html, Results and buffers) · $(LINK2 status.html, Errors and warnings)
 module highsd.solver;
 
 import c = highsd.raw;
@@ -21,15 +30,54 @@ private template native(alias fn)
 
 private enum closed = Status(Code.invalidState, "Solver is closed or moved from");
 
-/// Output is disabled on creation. Console logging depends on output being enabled.
-enum BoolOption { output, logToConsole }
-/// Seconds, primal/dual feasibility tolerance (at least 1e-10), or fractional MIP gap.
-enum DoubleOption { timeLimit, primalTolerance, dualTolerance, mipRelativeGap }
-/// Limits in native index units.
-enum IntOption { simplexIterationLimit, mipNodeLimit, mipImprovingSolutionLimit }
+/// Control solver messages. Both switches must be on for console output.
+enum BoolOption
+{
+    /// Enable HiGHS output. A new solver disables it.
+    output,
+    /// Send enabled output to the console. Defaults to true.
+    logToConsole
+}
 
-/// Move-only, thread-confined owner. Use create or tryCreate before use.
-/// A scope exit closes a local owner even when a D exception propagates.
+/// Time and accuracy settings. Tolerances must be finite.
+enum DoubleOption
+{
+    /// Cumulative solve time in seconds on this solver. Use a nonnegative
+    /// value or `double.infinity` (the default). Repeated solves share this budget.
+    timeLimit,
+    /// Primal feasibility tolerance. Minimum 1e-10, default 1e-7.
+    primalTolerance,
+    /// Dual feasibility tolerance. Minimum 1e-10, default 1e-7.
+    dualTolerance,
+    /// Nonnegative relative gap for a MIP. The default 1e-4 means 0.01%.
+    mipRelativeGap
+}
+
+/// Search limits. Each defaults to `Index.max`.
+enum IntOption
+{
+    /// Maximum simplex iterations for an LP. Zero is allowed.
+    simplexIterationLimit,
+    /// Maximum branch-and-bound nodes. Zero is allowed.
+    mipNodeLimit,
+    /// Stop after this many improving MIP solutions. The minimum is one.
+    mipImprovingSolutionLimit
+}
+
+/// Owns one HiGHS instance and, after loading, its copy of a model.
+///
+/// Create a solver with `Solver.create()` or `Solver.tryCreate()`.
+/// A default-initialized solver is closed. A local solver releases its
+/// handle on scope exit, including when an exception leaves the scope.
+///
+/// A solver cannot be copied. Transfer ownership with `core.lifetime.move`.
+/// Keep each solver on one thread and never move or close it during a call.
+/// Options survive a model replacement. Changes to a loaded model take
+/// effect on the next solve.
+///
+/// Checked operations on a closed solver return `Code.invalidState`.
+/// Solving and changing coefficients or bounds also require a loaded model.
+/// HiGHS may allocate native memory even in methods marked `@nogc`.
 struct Solver
 {
     private struct State
@@ -52,7 +100,10 @@ struct Solver
     @disable this(void*);
     @disable this(this);
 
-    /// Create a quiet solver and check the loaded ABI before passing model data.
+    /// Create a solver with output disabled and no model loaded.
+    ///
+    /// Returns: A checked solver. A version or integer width mismatch reports
+    /// `Code.incompatibleLibrary`. On failure the returned solver is closed.
     static Checked!Solver tryCreate() @trusted @nogc
     {
         Checked!Solver result;
@@ -78,39 +129,45 @@ struct Solver
         return result;
     }
 
-    /// Like tryCreate, throwing HighsException on failure.
+    /// Create a quiet solver. Load a model before solving.
+    ///
+    /// Throws: `HighsException` if creation, the ABI check or initial configuration fails.
     static Solver create() @safe
     {
         return tryCreate().orThrow();
     }
 
-    /// False after close or ownership transfer.
+    /// True while this solver owns a native handle, even before loading a model.
     @property bool isOpen() const @trusted nothrow @nogc
     {
         return state.handle !is null;
     }
 
-    /// Loaded dimensions, both zero while there is no usable model.
+    /// Number of variables in the loaded model, or zero if no model is loaded.
     @property size_t numCols() const @trusted nothrow @nogc
     {
         return state.loaded ? state.cols : 0;
     }
 
-    /// ditto
+    /// Number of constraints in the loaded model, or zero if no model is loaded.
     @property size_t numRows() const @trusted nothrow @nogc
     {
         return state.loaded ? state.rows : 0;
     }
 
-    /// Release the native owner once. Safe to repeat.
+    /// Release the native handle and discard the loaded model. Safe to repeat,
+    /// including after moving the handle elsewhere. Owned results remain valid.
     void close() @trusted nothrow @nogc
     {
         if (state.handle !is null) native!(c.Highs_destroy)(state.handle);
         state = State.init;
     }
 
-    /// Replace the model. Validation failure preserves the previous model.
-    /// After a native load error a successful load is required before solving.
+    /// Validate and load a linear or mixed-integer model.
+    ///
+    /// HiGHS copies the arrays during this call. Validation failure preserves
+    /// the previous model. A native load error requires a successful load
+    /// before solving again. A load warning is also reported on later solves.
     Status tryLoad(scope const LinearProgram model) @safe @nogc
     {
         if (!isOpen) return closed;
@@ -120,7 +177,10 @@ struct Solver
         return loadValidated(model, Csc.init);
     }
 
-    /// Load a continuous convex quadratic model.
+    /// Validate and load a continuous convex quadratic model.
+    ///
+    /// The same copying and failure rules apply as for a linear model.
+    /// The caller must supply a positive semidefinite Hessian.
     Status tryLoad(scope const QuadraticProgram model) @safe @nogc
     {
         if (!isOpen) return closed;
@@ -145,13 +205,19 @@ struct Solver
         return status;
     }
 
-    /// Load a validated copy into HiGHS, retaining no D references.
+    /// Replace the model with a native copy of a linear or mixed-integer program.
+    ///
+    /// Throws: `HighsException` if `tryLoad` fails. Validation errors preserve
+    /// the previous model. After a native load error, reload before solving.
     void load(scope const LinearProgram model) @safe
     {
         tryLoad(model).orThrow();
     }
 
-    /// ditto
+    /// Replace the model with a native copy of a continuous convex quadratic program.
+    ///
+    /// Throws: `HighsException` if `tryLoad` fails. Validation errors preserve
+    /// the previous model. After a native load error, reload before solving.
     void load(scope const QuadraticProgram model) @safe
     {
         tryLoad(model).orThrow();
@@ -188,7 +254,8 @@ struct Solver
             p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr), "Highs_passLp");
     }
 
-    /// Enable output and control whether it goes to the console.
+    /// Enable or disable a logging option. Set `BoolOption.output` to true
+    /// to see progress on the console with the default logging settings.
     Status trySetOption(BoolOption option, bool value) @trusted @nogc
     {
         if (!isOpen) return closed;
@@ -202,10 +269,13 @@ struct Solver
         return nativeStatus(native!(c.Highs_setBoolOptionValue)(state.handle, name.ptr, value), name);
     }
 
-    /// ditto
+    /// Set a logging option.
+    ///
+    /// Throws: `HighsException` if `trySetOption` fails.
     void setOption(BoolOption option, bool value) @safe { trySetOption(option, value).orThrow(); }
 
-    /// Set a time limit, feasibility tolerance or relative MIP gap.
+    /// Set a time limit in seconds, a feasibility tolerance or a relative MIP gap.
+    /// See `DoubleOption` for units and ranges. NaN is always invalid.
     Status trySetOption(DoubleOption option, double value) @trusted @nogc
     {
         if (!isOpen) return closed;
@@ -226,11 +296,13 @@ struct Solver
         return nativeStatus(native!(c.Highs_setDoubleOptionValue)(state.handle, name.ptr, value), name);
     }
 
-    /// ditto
+    /// Set a time or accuracy option. See `DoubleOption` for units and ranges.
+    ///
+    /// Throws: `HighsException` if `trySetOption` fails.
     void setOption(DoubleOption option, double value) @safe { trySetOption(option, value).orThrow(); }
 
-    /// Set a nonnegative iteration or node limit, or an improving solution limit
-    /// of at least one. Index.max restores the native default.
+    /// Limit simplex iterations, MIP nodes or improving MIP solutions.
+    /// Values must fit in `Index`. See `IntOption` for the minimum for each limit.
     Status trySetOption(IntOption option, long value) @trusted @nogc
     {
         if (!isOpen) return closed;
@@ -249,10 +321,14 @@ struct Solver
         return nativeStatus(native!(c.Highs_setIntOptionValue)(state.handle, name.ptr, cast(Index) value), name);
     }
 
-    /// ditto
+    /// Set an integer limit. See `IntOption` for the allowed values.
+    ///
+    /// Throws: `HighsException` if `trySetOption` fails.
     void setOption(IntOption option, long value) @safe { trySetOption(option, value).orThrow(); }
 
-    /// Accept exactly "on", "off" or "choose". Only terminated literals cross the ABI.
+    /// Control simplification before solving. Use `"choose"` to let HiGHS decide,
+    /// `"on"` to enable presolve or `"off"` to disable it. The strings are
+    /// case-sensitive. All other inputs, including embedded NULs, are rejected.
     Status trySetPresolve(scope const(char)[] value) @trusted @nogc
     {
         if (!isOpen) return closed;
@@ -265,10 +341,14 @@ struct Solver
             "presolve");
     }
 
-    /// ditto
+    /// Set presolve to `"choose"`, `"on"` or `"off"`.
+    ///
+    /// Throws: `HighsException` if `trySetPresolve` fails.
     void setPresolve(scope const(char)[] value) @safe { trySetPresolve(value).orThrow(); }
 
-    /// Update one column without resubmitting the matrix.
+    /// Replace both bounds of variable `col` without reloading the matrix.
+    /// Columns start at zero. Use equal bounds to fix the variable, or
+    /// `-double.infinity` and `double.infinity` to remove both bounds.
     Status tryChangeColBounds(size_t col, double lower, double upper) @trusted @nogc
     {
         auto status = ready();
@@ -278,13 +358,16 @@ struct Solver
             "Highs_changeColBounds");
     }
 
-    /// ditto
+    /// Set the bounds of a zero-based column.
+    ///
+    /// Throws: `HighsException` if `tryChangeColBounds` fails.
     void changeColBounds(size_t col, double lower, double upper) @safe
     {
         tryChangeColBounds(col, lower, upper).orThrow();
     }
 
-    /// Change one constraint. Equal bounds impose an equality.
+    /// Replace both bounds of constraint `row` without reloading the matrix.
+    /// Rows start at zero. Equal bounds impose an equality.
     Status tryChangeRowBounds(size_t row, double lower, double upper) @trusted @nogc
     {
         auto status = ready();
@@ -294,13 +377,16 @@ struct Solver
             "Highs_changeRowBounds");
     }
 
-    /// ditto
+    /// Set the bounds of a zero-based row.
+    ///
+    /// Throws: `HighsException` if `tryChangeRowBounds` fails.
     void changeRowBounds(size_t row, double lower, double upper) @safe
     {
         tryChangeRowBounds(row, lower, upper).orThrow();
     }
 
-    /// Replace a linear objective coefficient.
+    /// Set the linear objective coefficient of zero-based column `col`.
+    /// The new cost must be finite. This leaves any quadratic terms unchanged.
     Status tryChangeColCost(size_t col, double cost) @trusted @nogc
     {
         import std.math : isFinite;
@@ -311,13 +397,16 @@ struct Solver
             "Highs_changeColCost");
     }
 
-    /// ditto
+    /// Set a column's linear objective coefficient.
+    ///
+    /// Throws: `HighsException` if `tryChangeColCost` fails.
     void changeColCost(size_t col, double cost) @safe
     {
         tryChangeColCost(col, cost).orThrow();
     }
 
-    /// Switch between minimization and maximization.
+    /// Switch a loaded linear or mixed-integer model between minimization and
+    /// maximization. A quadratic model accepts only `Sense.minimize`.
     Status tryChangeSense(Sense sense) @trusted @nogc
     {
         auto status = ready();
@@ -328,7 +417,9 @@ struct Solver
             "Highs_changeObjectiveSense");
     }
 
-    /// ditto
+    /// Change the objective direction.
+    ///
+    /// Throws: `HighsException` if `tryChangeSense` fails.
     void changeSense(Sense sense) @safe { tryChangeSense(sense).orThrow(); }
 
     private Status ready() const @trusted nothrow @nogc
@@ -411,8 +502,19 @@ struct Solver
         return read.code == Code.success ? status : read;
     }
 
-    /// Run with caller storage. Validation errors leave all buffers untouched.
-    /// Unavailable components are never written. Inspect hasPrimal and hasDual.
+    /// Solve the loaded model and fill the requested vectors in place.
+    ///
+    /// Use `SolveBuffers.init` to request only scalar information. The slices
+    /// must have the lengths specified by `SolveBuffers`. Keep them writable
+    /// and exclusive for the duration of the call. This method makes no D GC
+    /// allocations. HiGHS can still allocate native memory.
+    ///
+    /// Validation failures leave every buffer unchanged. On success, a missing
+    /// component leaves its buffer untouched. Discard all output if native
+    /// solution extraction fails.
+    ///
+    /// Returns: A checked `SolveInfo`. After checking the status, use
+    /// `hasPrimal` and `hasDual` before reading the corresponding buffers.
     Checked!SolveInfo trySolveInto(scope SolveBuffers buffers) @safe @nogc
     {
         auto status = ready();
@@ -425,23 +527,36 @@ struct Solver
         return Checked!SolveInfo(status, status.ok ? info : SolveInfo.init);
     }
 
-    /// Throw HighsException on a failed operation. Optimization limits are outcomes.
+    /// Solve into caller-provided storage with the same rules as `trySolveInto`.
+    ///
+    /// Returns: Scalar results. Check `hasPrimal` and `hasDual` before reading buffers.
+    /// Throws: `HighsException` if the operation fails. Reaching a limit or
+    /// proving infeasibility is a normal outcome.
     SolveInfo solveInto(scope SolveBuffers buffers) @safe
     {
         return trySolveInto(buffers).orThrow();
     }
 
-    ///
+    /// Reuse the same array after changing a constraint. The first snapshot
+    /// still contains the solution to the original problem.
     @safe unittest
     {
         auto solver = Solver.create();
         solver.load(LinearProgram([1], [0], [4], [2], [3], csc([0, 1], [0], [1])));
+        auto original = solver.solve();
         double[1] x;
         auto result = solver.solveInto(SolveBuffers(colValue: x[]));
         assert(result.hasPrimal && x[0] == 2);
+        solver.changeRowBounds(0, 3, 3);
+        auto revised = solver.solveInto(SolveBuffers(colValue: x[]));
+        assert(revised.hasPrimal && x[0] == 3);
+        assert(original.colValue[0] == 2);
     }
 
-    /// Run and allocate only available solution vectors.
+    /// Solve the loaded model and allocate a snapshot of the available vectors.
+    ///
+    /// Returns: A checked `SolveResult`. A warning may still include a feasible
+    /// solution. Check `modelStatus` before claiming optimality.
     Checked!SolveResult trySolve() @safe
     {
         auto status = ready();
@@ -465,7 +580,10 @@ struct Solver
         return Checked!SolveResult(status, result);
     }
 
-    /// Solve the loaded model, throwing only for API failures.
+    /// Solve the loaded model and keep a snapshot independent of this solver.
+    ///
+    /// Returns: The outcome and available solution vectors.
+    /// Throws: `HighsException` for an invalid solver state or a failed native call.
     SolveResult solve() @safe { return trySolve().orThrow(); }
 
     ~this() @safe nothrow @nogc { close(); }
@@ -501,7 +619,14 @@ struct Solver
     a.value.close();
 }
 
-/// Create, load, run and destroy a temporary owner.
+/// Solve a linear, mixed-integer or continuous convex quadratic model once.
+///
+/// This creates a quiet temporary solver with default options, copies
+/// the model into it and closes it before returning. The result owns
+/// its vectors. Use a reusable `Solver` to change options or bounds.
+///
+/// Returns: A checked result. Inspect `status.ok` before reading `value`.
+/// A successful operation can report infeasibility, unboundedness or a limit.
 Checked!SolveResult trySolve(Model)(scope const Model model) @safe
     if (is(Model == LinearProgram) || is(Model == QuadraticProgram))
 {
@@ -512,7 +637,23 @@ Checked!SolveResult trySolve(Model)(scope const Model model) @safe
     return owner.value.trySolve();
 }
 
-/// Return an independent solution snapshot from a one-shot optimization.
+/// An infeasible model is a valid result of a successful call.
+@safe unittest
+{
+    auto lp = LinearProgram([1], [0], [1], [2], [double.infinity],
+        csc([0, 1], [0], [1]));
+    auto attempt = trySolve(lp);
+    assert(attempt.status.ok);
+    assert(attempt.value.modelStatus == ModelStatus.infeasible);
+    assert(!attempt.value.hasPrimal);
+}
+
+/// Solve a model once with default options.
+///
+/// Returns: A snapshot of the outcome and any available solution vectors.
+/// Check `hasPrimal` before using the objective or variable values.
+/// Throws: `HighsException` if solver creation, loading, solving or extraction
+/// fails. Infeasibility and unboundedness are reported in `modelStatus`.
 SolveResult solve(Model)(scope const Model model) @safe
     if (is(Model == LinearProgram) || is(Model == QuadraticProgram))
 {

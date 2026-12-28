@@ -1,4 +1,10 @@
-/// Borrowed input for numerical optimization.
+/// Describe an optimization problem with D arrays.
+///
+/// Models borrow their arrays. Keep those arrays alive and unchanged while
+/// you use the model. After `Solver.load` returns, the solver has its own
+/// copy. Use `validate` to check the data before opening a solver.
+///
+/// See_Also: $(LINK2 package.html, Getting started) · $(LINK2 solver.html, Solving and options)
 module highsd.model;
 
 import highsd : Index;
@@ -9,46 +15,83 @@ import std.math : isFinite;
 /// Objective sense. The default is minimization.
 enum Sense : Index
 {
+    /// Find the smallest objective value.
     minimize = c.kHighsObjSenseMinimize,
+    /// Find the largest objective value.
     maximize = c.kHighsObjSenseMaximize
 }
 
-/// Zero-based compressed columns. Entries within a column must be strictly
-/// increasing by row. Repeated starts represent empty columns.
+/// A sparse matrix in compressed sparse column (CSC) format.
+///
+/// For column `j`, use entries from `starts[j]` up to, but excluding,
+/// `starts[j + 1]`. Equal offsets describe an empty column. The arrays
+/// use zero-based indices. Combine duplicate entries before loading.
 struct Csc
 {
+    /// One offset per column, followed by the total entry count. The first offset is zero.
     const(Index)[] starts;
+    /// Row numbers in strictly increasing order within each column.
     const(Index)[] indices;
+    /// One finite coefficient per row index, in the same order.
     const(double)[] values;
 }
 
-/// Borrow all three arrays without conversion. Validation happens at load time.
+/// Describe a sparse matrix without copying or validating its arrays.
+///
+/// Params:
+///     starts = Nondecreasing offsets of length one more than the column count.
+///     indices = Row numbers of the stored entries.
+///     values = Coefficients with the same length as `indices`.
+/// Returns: A borrowed view. Both `validate` and `Solver.load` check its structure.
 Csc csc(return scope const(Index)[] starts, return scope const(Index)[] indices,
     return scope const(double)[] values) @safe pure nothrow @nogc
 {
     return Csc(starts, indices, values);
 }
 
-/// Native integrality. A binary variable is an integer with bounds [0, 1].
+/// Store the coefficients of two row sums, x + 3z and 2x. The y column is empty.
+@safe unittest
+{
+    auto a = csc([0, 2, 2, 3], [0, 1, 0], [1, 2, 3]);
+    assert(a.starts[1] == a.starts[2]);
+    assert(a.values[a.starts[2]] == 3);
+}
+
+/// The values a variable may take within its bounds. For a binary variable,
+/// use `VariableType.integer` with lower bound zero and upper bound one.
 enum VariableType : Index
 {
+    /// Allow any real value in the interval.
     continuous = c.kHighsVarTypeContinuous,
+    /// Allow only integers in the interval.
     integer = c.kHighsVarTypeInteger
 }
 
-/// Optimize cost' x + offset subject to column bounds and rowLower <= A x <= rowUpper.
-/// Storage must remain alive and unchanged until load or the one-shot call returns.
+/// A linear program, optionally with integer variables.
+///
+/// The objective is the dot product of `cost` and the variable vector,
+/// plus `offset`. Each matrix row gives a weighted sum of the variables.
+/// Equal row bounds impose an equality. Use `-double.infinity` for a missing
+/// lower bound and `double.infinity` for a missing upper bound.
 struct LinearProgram
 {
+    /// One finite objective coefficient per variable. Its length sets the column count.
     const(double)[] cost;
+    /// Lower bound for each variable.
     const(double)[] colLower;
+    /// Upper bound for each variable, at least its lower bound.
     const(double)[] colUpper;
+    /// Lower bound for each row sum. Its length sets the row count.
     const(double)[] rowLower;
+    /// Upper bound for each row sum, at least its lower bound.
     const(double)[] rowUpper;
+    /// Constraint coefficients. Supply one column per variable even when there are no rows.
     Csc matrix;
+    /// Minimize by default.
     Sense sense = Sense.minimize;
+    /// Finite constant added to the objective. Defaults to zero.
     double offset = 0;
-    /// Empty for LP, otherwise one type per column.
+    /// Leave empty for continuous variables, or supply one type per column.
     const(VariableType)[] integrality;
 
     package bool hasIntegers() const scope @safe pure nothrow @nogc
@@ -59,11 +102,17 @@ struct LinearProgram
     }
 }
 
-/// Minimize 0.5 * x'Qx + cost' x + offset. Supply only the lower triangle
-/// of a symmetric positive semidefinite Q. Convexity is the caller's contract.
+/// A continuous convex quadratic minimization problem.
+///
+/// HiGHS minimizes `0.5 * x'Qx + cost' x + offset`. To represent a term
+/// such as x squared, put 2 on its diagonal. For a product of two different
+/// variables, store the coefficient once below the diagonal. The caller
+/// must ensure that Q is positive semidefinite.
 struct QuadraticProgram
 {
+    /// Linear objective, bounds and constraints. Use continuous variables and minimization.
     LinearProgram linear;
+    /// Lower triangle of Q in CSC format, with one row and column per variable.
     Csc hessian;
 }
 
@@ -116,7 +165,10 @@ private Status checkMatrix(scope const Csc a, size_t cols, size_t rows, bool hes
     return success;
 }
 
-/// Validate the entire borrowed descriptor without calling HiGHS.
+/// Check dimensions, bounds, coefficients, variable types and sparse storage.
+///
+/// Returns: A successful status or `Code.invalidArgument` with a reason.
+/// This check does not call HiGHS or determine feasibility.
 Status validate(scope const LinearProgram model) @safe pure nothrow @nogc
 {
     const n = model.cost.length;
@@ -150,7 +202,10 @@ Status validate(scope const LinearProgram model) @safe pure nothrow @nogc
     return checkMatrix(model.matrix, n, m);
 }
 
-/// Check dimensions, triangular form and diagonal signs without factoring Q.
+/// Validate the linear part and the lower triangle of the Hessian.
+///
+/// Returns: A successful status or `Code.invalidArgument` with a reason.
+/// Negative diagonal entries fail this check. It does not factor Q or prove convexity.
 Status validate(scope const QuadraticProgram model) @safe pure nothrow @nogc
 {
     auto status = validate(model.linear);

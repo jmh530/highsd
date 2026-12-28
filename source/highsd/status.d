@@ -1,4 +1,11 @@
-/// Checked operations and their throwing counterparts.
+/// Handle errors with a status code or an exception.
+///
+/// A checked operation returns `Status` or `Checked!T`. Inspect
+/// `status.ok` before reading a value. The corresponding convenience
+/// operation throws `HighsException` on failure. Neither form treats a
+/// mathematical outcome such as infeasibility as an API failure.
+///
+/// See_Also: $(LINK2 package.html, Getting started) · $(LINK2 result.html, Results and buffers)
 module highsd.status;
 
 import core.attribute : mustuse;
@@ -6,23 +13,42 @@ import core.attribute : mustuse;
 /// Outcome of a wrapper operation, independent of the optimization outcome.
 enum Code
 {
-    uninitialized, success, warning, invalidArgument, invalidState,
-    incompatibleLibrary, nativeError
+    /// No operation has completed, or ownership has already been transferred.
+    uninitialized,
+    /// The operation completed without a warning.
+    success,
+    /// The operation completed with a warning. Check the result for a stopping reason.
+    warning,
+    /// An argument, model or output buffer failed validation.
+    invalidArgument,
+    /// The solver is closed, was moved from or needs a model.
+    invalidState,
+    /// The loaded library differs from the headers in version or integer width.
+    incompatibleLibrary,
+    /// A HiGHS operation failed or required solution information was unavailable.
+    nativeError
 }
 
-/// Inspect ok before using any output. Warnings count as successful operations.
+/// Outcome of a checked operation, with a short explanation when available.
+///
+/// A default-constructed status has code `Code.uninitialized`.
+/// Inspect `code` if you need to distinguish a warning from success.
 @mustuse struct Status
 {
+    /// Outcome of this operation.
     Code code;
-    /// Name of the native operation or reason for a validation failure.
+    /// Reason for rejection or name of the native operation. May be empty.
     string detail;
 
+    /// True for `Code.success` and `Code.warning` only.
     @property bool ok() const @safe pure nothrow @nogc
     {
         return code == Code.success || code == Code.warning;
     }
 
-    /// Throw HighsException on failure, including uninitialized status.
+    /// Return normally for success or a warning.
+    ///
+    /// Throws: `HighsException` for any other code, including `Code.uninitialized`.
     void orThrow() const @safe
     {
         if (!ok) throw new HighsException(this);
@@ -32,6 +58,7 @@ enum Code
 /// Thrown by the convenience API when a checked operation fails.
 class HighsException : Exception
 {
+    /// The same status that the checked operation returned.
     immutable Status status;
 
     private this(Status status) @safe
@@ -41,13 +68,25 @@ class HighsException : Exception
     }
 }
 
-/// A checked output. The value is usable only when status.ok.
+/// An operation's status and its output of type `T`.
+///
+/// Check `result.status.ok` before using `result.value`. Alternatively,
+/// call `result.orThrow()` to get the value or raise an exception.
 @mustuse struct Checked(T)
 {
+    /// Indicates whether the operation produced a usable value.
     Status status;
+    /// The output. Use it only when `status.ok` is true.
     T value;
 
-    /// Transfer a move-only value once. Copyable values share any array storage.
+    /// Unwrap the result, accepting a warning.
+    ///
+    /// For a solver, this transfers ownership and resets the status to
+    /// `Code.uninitialized`. A second call then throws. Copying a solve
+    /// result shares its arrays with the original.
+    ///
+    /// Returns: The value produced by the operation.
+    /// Throws: `HighsException` if `status.ok` is false.
     T orThrow()
     {
         import std.traits : isCopyable;
@@ -60,6 +99,19 @@ class HighsException : Exception
             return move(value);
         }
     }
+}
+
+/// Take ownership of a solver once and handle a rejected option without throwing.
+@safe unittest
+{
+    import highsd;
+
+    auto created = Solver.tryCreate();
+    assert(created.status.ok);
+    auto solver = created.orThrow();
+    assert(solver.isOpen && !created.value.isOpen);
+    auto status = solver.trySetPresolve("invalid");
+    assert(!status.ok && status.code == Code.invalidArgument);
 }
 
 package enum success = Status(Code.success);

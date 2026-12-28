@@ -5,6 +5,7 @@
 /highsd.lib
 /libhighsd.a
 /docs-generated/
+/docs/*.html
 *.pdb
 *.obj
 *.o
