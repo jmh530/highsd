@@ -50,6 +50,7 @@ enum SolutionStatus : Index
     double objective;
     Index simplexIterations = -1;
     Index ipmIterations = -1;
+    Index qpIterations = -1;
     /// Missing MIP counts use -1. Missing bounds and gaps use NaN.
     long mipNodeCount = -1;
     double mipDualBound;

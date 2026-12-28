@@ -59,6 +59,14 @@ struct LinearProgram
     }
 }
 
+/// Minimize 0.5 * x'Qx + cost' x + offset. Supply only the lower triangle
+/// of a symmetric positive semidefinite Q. Convexity is the caller's contract.
+struct QuadraticProgram
+{
+    LinearProgram linear;
+    Csc hessian;
+}
+
 package bool validBounds(double lo, double hi) @safe pure nothrow @nogc
 {
     return lo <= hi && lo < double.infinity && hi > -double.infinity;
@@ -76,12 +84,14 @@ package bool aligned(T)(scope T[] data) @trusted pure nothrow @nogc
     return !data.length || cast(size_t) data.ptr % T.alignof == 0;
 }
 
-private Status checkMatrix(scope const Csc a, size_t cols, size_t rows)
+private Status checkMatrix(scope const Csc a, size_t cols, size_t rows, bool hessian = false)
     @safe pure nothrow @nogc
 {
     const nz = a.indices.length;
     if (!fits(nz) || a.values.length != nz || a.starts.length != cols + 1)
         return invalid("Inconsistent CSC lengths");
+    // HiGHS inserts missing diagonal entries in a triangular Hessian.
+    if (hessian && !fits(nz + cols)) return invalid("Hessian size overflow");
     if (!aligned(a.starts) || !aligned(a.indices) || !aligned(a.values))
         return invalid("Unaligned CSC array");
     if (a.starts[0] != 0 || a.starts[$ - 1] != nz)
@@ -98,6 +108,8 @@ private Status checkMatrix(scope const Csc a, size_t cols, size_t rows)
             if (row <= previous || row >= rows)
                 return invalid("CSC row indices must be in range, sorted and unique");
             if (!isFinite(a.values[k])) return invalid("Nonfinite matrix entry");
+            if (hessian && (row < j || (row == j && a.values[k] < 0)))
+                return invalid("Expected lower triangle and nonnegative Hessian diagonal");
             previous = row;
         }
     }
@@ -136,6 +148,17 @@ Status validate(scope const LinearProgram model) @safe pure nothrow @nogc
     foreach (i, lo; model.rowLower)
         if (!validBounds(lo, model.rowUpper[i])) return invalid("Invalid row bounds");
     return checkMatrix(model.matrix, n, m);
+}
+
+/// Check dimensions, triangular form and diagonal signs without factoring Q.
+Status validate(scope const QuadraticProgram model) @safe pure nothrow @nogc
+{
+    auto status = validate(model.linear);
+    if (!status.ok) return status;
+    if (model.linear.hasIntegers || model.linear.sense != Sense.minimize)
+        return invalid("Quadratic models require continuous minimization");
+    const n = model.linear.cost.length;
+    return checkMatrix(model.hessian, n, n, true);
 }
 
 @safe pure nothrow @nogc unittest

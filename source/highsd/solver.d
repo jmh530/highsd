@@ -82,7 +82,7 @@ struct Solver
         handle = null;
     }
 
-    private bool loaded, loadWarning, mixedInteger;
+    private bool loaded, loadWarning, mixedInteger, quadratic;
     private size_t cols, rows;
 
     /// Replace the model. Validation failure preserves the previous model.
@@ -93,9 +93,24 @@ struct Solver
         auto status = validate(model);
         if (!status.ok) return status;
 
+        return loadValidated(model, Csc.init);
+    }
+
+    /// Load a continuous convex quadratic model.
+    Status tryLoad(scope const QuadraticProgram model) @safe @nogc
+    {
+        if (!isOpen) return closed;
+        auto status = validate(model);
+        if (!status.ok) return status;
+        return loadValidated(model.linear, model.hessian);
+    }
+
+    private Status loadValidated(scope const LinearProgram model, scope const Csc q) @safe @nogc
+    {
         loaded = false;
         mixedInteger = model.hasIntegers;
-        status = pass(model);
+        quadratic = q.starts.length != 0;
+        auto status = pass(model, q);
         if (status.ok)
         {
             cols = model.cost.length;
@@ -112,13 +127,28 @@ struct Solver
         tryLoad(model).orThrow();
     }
 
+    /// ditto
+    void load(scope const QuadraticProgram model) @safe
+    {
+        tryLoad(model).orThrow();
+    }
+
     // validate proved every slice length, alignment, index and narrowing.
     // Highs::passModel copies the inputs and appends its own terminal offset.
-    private Status pass(scope const LinearProgram p) @trusted @nogc
+    private Status pass(scope const LinearProgram p, scope const Csc q) @trusted @nogc
     {
         const n = cast(Index) p.cost.length;
         const m = cast(Index) p.rowLower.length;
         const nz = cast(Index) p.matrix.values.length;
+        if (quadratic)
+        {
+            return nativeStatus(native!(c.Highs_passModel)(handle, n, m, nz,
+                cast(Index) q.values.length, c.kHighsMatrixFormatColwise,
+                c.kHighsHessianFormatTriangular, p.sense, p.offset, p.cost.ptr,
+                p.colLower.ptr, p.colUpper.ptr, p.rowLower.ptr, p.rowUpper.ptr,
+                p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr,
+                q.starts.ptr, q.indices.ptr, q.values.ptr, null), "Highs_passModel");
+        }
         if (mixedInteger)
         {
             // VariableType has exactly the imported HighsInt representation.
@@ -267,7 +297,7 @@ struct Solver
     {
         auto status = ready();
         if (!status.ok) return status;
-        if (sense != Sense.minimize && sense != Sense.maximize)
+        if (sense != Sense.minimize && (sense != Sense.maximize || quadratic))
             return invalid("Invalid objective sense");
         return nativeStatus(native!(c.Highs_changeObjectiveSense)(handle, sense),
             "Highs_changeObjectiveSense");
@@ -330,6 +360,7 @@ struct Solver
         else info.basisValid = integerInfo!"basis_validity"() == c.kHighsBasisValidityValid;
         info.simplexIterations = integerInfo!"simplex_iteration_count"();
         info.ipmIterations = integerInfo!"ipm_iteration_count"();
+        if (quadratic) info.qpIterations = integerInfo!"qp_iteration_count"();
         if (info.hasPrimal) info.objective = native!(c.Highs_getObjectiveValue)(handle);
         return status;
     }
@@ -437,7 +468,8 @@ struct Solver
 }
 
 /// Create, load, run and destroy a temporary owner.
-Checked!SolveResult trySolve(scope const LinearProgram model) @safe
+Checked!SolveResult trySolve(Model)(scope const Model model) @safe
+    if (is(Model == LinearProgram) || is(Model == QuadraticProgram))
 {
     auto owner = Solver.tryCreate();
     if (!owner.status.ok) return Checked!SolveResult(owner.status);
@@ -447,7 +479,8 @@ Checked!SolveResult trySolve(scope const LinearProgram model) @safe
 }
 
 /// Return an independent solution snapshot from a one-shot optimization.
-SolveResult solve(scope const LinearProgram model) @safe
+SolveResult solve(Model)(scope const Model model) @safe
+    if (is(Model == LinearProgram) || is(Model == QuadraticProgram))
 {
     return trySolve(model).orThrow();
 }
@@ -681,4 +714,35 @@ version (unittest)
     solver.load(exampleLP());
     auto lp = solver.solve();
     assert(lp.hasDual && lp.mipNodeCount == -1 && isNaN(lp.mipGap));
+}
+
+/// Include each off-diagonal coefficient only once.
+@safe unittest
+{
+    auto linear = LinearProgram([-4, -5], [0, 0], [double.infinity, double.infinity],
+        null, null, csc([0, 0, 0], null, null));
+    auto qp = QuadraticProgram(linear, csc([0, 2, 3], [0, 1, 1], [2, 1, 2]));
+    auto result = solve(qp);
+    assert(result.modelStatus == ModelStatus.optimal && result.hasPrimal);
+    assert(abs(result.colValue[0] - 1) < 1e-6 && abs(result.colValue[1] - 2) < 1e-6);
+    assert(abs(result.objective + 7) < 1e-7 && result.qpIterations >= 0);
+    auto solver = Solver.create();
+    qp.linear.offset = 3;
+    solver.load(qp);
+    assert(!solver.tryChangeSense(Sense.maximize).ok);
+    double[2] x;
+    auto info = solver.solveInto(SolveBuffers(x[]));
+    assert(abs(info.objective + 4) < 1e-7 && abs(x[0] - 1) < 1e-6);
+    qp.linear.integrality = [VariableType.continuous, VariableType.integer];
+    assert(trySolve(qp).status.code == Code.invalidArgument);
+    qp.linear.integrality = null;
+    qp.linear.sense = Sense.maximize;
+    assert(!qp.validate.ok);
+    qp.linear.sense = Sense.minimize;
+    qp.hessian = csc([0, 1, 3], [0, 0, 1], [2, 1, 2]);
+    assert(!qp.validate.ok);
+    qp.hessian = csc([0, 1, 2], [0, 1], [-1, 1]);
+    assert(!qp.validate.ok);
+    qp.hessian = csc([0, 1], [0], [2]);
+    assert(!qp.validate.ok);
 }
