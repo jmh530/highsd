@@ -19,10 +19,6 @@
   installed header, native copy and status behavior, the optional export
   hook and the [Windows link workaround](docs/native.md#rechecking-the-workaround-on-highs-upgrades).
 - Review staged paths and test before committing. Follow the recent commit style.
-- For AI-assisted commits, use the `AI-Assisted-By` trailer with the tool,
-  model and reasoning level used for that work. If any detail is unknown,
-  ask the maintainer before committing. Never guess or copy the attribution
-  from a previous commit.
 
 ## GitHub workflow
 
