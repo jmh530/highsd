@@ -1,0 +1,5 @@
+{
+    "name": "highsd-repeated",
+    "targetPath": "build",
+    "dependencies": {"highsd": {"path": "../.."}}
+}
