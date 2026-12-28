@@ -639,6 +639,39 @@ version (unittest)
     assert(!infeasible.hasPrimal && abs(data[0] - 0.5) < 1e-8);
 }
 
+// The native empty-model outcome depends on the column count. A row
+// without coefficients is still a constraint when there are variables.
+@safe unittest
+{
+    auto solver = Solver.create();
+    auto noColumns = LinearProgram(rowLower: [1], rowUpper: [2],
+        matrix: csc([0], null, null));
+    solver.load(noColumns);
+    double[1] activity = 42;
+    auto empty = solver.solveInto(SolveBuffers(rowValue: activity[]));
+    assert(empty.modelStatus == ModelStatus.empty && !empty.hasPrimal);
+    assert(isNaN(empty.objective) && activity[0] == 42);
+
+    solver.load(LinearProgram([1], [0], [1], [1], [2], csc([0, 0], null, null)));
+    auto impossible = solver.solve();
+    assert(impossible.modelStatus == ModelStatus.infeasible && !impossible.hasPrimal);
+    solver.changeRowBounds(0, 0, 2);
+    auto feasible = solver.solveInto(SolveBuffers(rowValue: activity[]));
+    assert(feasible.modelStatus == ModelStatus.optimal && activity[0] == 0);
+}
+
+// A semidefinite Hessian may omit the diagonal of a purely linear column.
+@safe unittest
+{
+    auto linear = LinearProgram([-4, 1], [0, 1], [5, 3], null, null,
+        csc([0, 0, 0], null, null));
+    auto qp = QuadraticProgram(linear, csc([0, 1, 1], [0], [2]));
+    auto result = solve(qp);
+    assert(result.modelStatus == ModelStatus.optimal && result.hasPrimal);
+    assert(abs(result.objective + 3) < 1e-6);
+    assert(abs(result.colValue[0] - 2) < 1e-6 && abs(result.colValue[1] - 1) < 1e-6);
+}
+
 @safe @nogc unittest
 {
     double[1] cost = [1], lower = [1], upper = [2], x;

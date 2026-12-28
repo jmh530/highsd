@@ -63,6 +63,36 @@ private void checkReuse() @safe
     enforce(abs(saved.colValue[0] - 0.5) < 1e-8, "Previous snapshot changed");
 }
 
+// A previous optimum must not become an incumbent for a newly loaded MIP.
+private void checkLimit() @safe
+{
+    import std.math : isNaN;
+    auto mip = LinearProgram([1, 1], [0, 1], [4, double.infinity],
+        [-double.infinity, 5, 6], [7, 15, double.infinity],
+        csc([0, 2, 5], [1, 2, 0, 1, 2], [1, 3, 1, 2, 2]), Sense.maximize, 3,
+        [VariableType.integer, VariableType.integer]);
+    auto solver = Solver.create();
+    solver.load(mip);
+    auto first = solver.solve();
+    enforce(first.hasPrimal && abs(first.objective - 12) < 1e-8, "Missing MIP optimum");
+
+    solver.setPresolve("off");
+    solver.setOption(IntOption.mipNodeLimit, 0);
+    solver.load(mip);
+    double[2] x = 42;
+    auto stopped = solver.trySolveInto(SolveBuffers(colValue: x[]));
+    auto info = stopped.orThrow();
+    enforce(stopped.status.code == Code.warning && info.warning &&
+        info.modelStatus == ModelStatus.solutionLimit && info.mipNodeCount == 0,
+        "Missing MIP node limit");
+    enforce(!info.hasPrimal && !info.hasDual && isNaN(info.objective) &&
+        isNaN(info.mipGap) && x[0] == 42 && x[1] == 42, "Stale MIP solution");
+    solver.setOption(IntOption.mipNodeLimit, Index.max);
+    auto resumed = solver.solveInto(SolveBuffers(colValue: x[]));
+    enforce(resumed.modelStatus == ModelStatus.optimal && resumed.hasPrimal &&
+        abs(x[0] + x[1] + 3 - first.objective) < 1e-8, "Failed to solve after limit");
+}
+
 void main(string[] args)
 {
     if (args.length == 2 && args[1] == "--expect-mismatch")
@@ -75,6 +105,7 @@ void main(string[] args)
     }
     checkLp();
     checkReuse();
+    checkLimit();
     static assert(is(Index == c.HighsInt));
     static assert(!__traits(compiles, Solver(cast(void*) 1)));
     static assert(!__traits(compiles, () @safe { Solver s; auto state = s.tupleof[0]; }));

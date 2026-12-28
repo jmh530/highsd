@@ -88,6 +88,11 @@ native basis validity. Available iteration counts are `simplexIterations`,
 `ipmIterations` and `qpIterations`. A negative count means unavailable.
 No basis vectors are fetched.
 
+HiGHS 1.16.1 returns `ModelStatus.empty` immediately for a model with
+zero columns, even if it has row bounds. This gives no feasibility
+conclusion. With at least one column, a row without coefficients has
+activity zero and its bounds still apply.
+
 Both solve interfaces keep a handle through the status and information
 queries. In [the 1.16.1 C implementation](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/interfaces/highs_c_api.cpp)
 the native one-call helpers condition output copying on an OK run. The
