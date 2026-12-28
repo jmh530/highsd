@@ -21,6 +21,13 @@ private template native(alias fn)
 
 private enum closed = Status(Code.invalidState, "Solver is closed or moved from");
 
+/// Output is disabled on creation. Console logging depends on output being enabled.
+enum BoolOption { output, logToConsole }
+/// Time limit in seconds or a primal/dual feasibility tolerance (at least 1e-10).
+enum DoubleOption { timeLimit, primalTolerance, dualTolerance }
+/// Limits in native index units.
+enum IntOption { simplexIterationLimit }
+
 /// Move-only, thread-confined owner. Use create or tryCreate before use.
 /// A scope exit closes a local owner even when a D exception propagates.
 struct Solver
@@ -116,6 +123,79 @@ struct Solver
             p.colLower.ptr, p.colUpper.ptr, p.rowLower.ptr, p.rowUpper.ptr,
             p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr), "Highs_passLp");
     }
+
+    /// Enable output and control whether it goes to the console.
+    Status trySetOption(BoolOption option, bool value) @trusted @nogc
+    {
+        if (!isOpen) return closed;
+        string name;
+        switch (option)
+        {
+            case BoolOption.output: name = "output_flag"; break;
+            case BoolOption.logToConsole: name = "log_to_console"; break;
+            default: return invalid("Unknown boolean option");
+        }
+        return nativeStatus(native!(c.Highs_setBoolOptionValue)(handle, name.ptr, value), name);
+    }
+
+    /// ditto
+    void setOption(BoolOption option, bool value) @safe { trySetOption(option, value).orThrow(); }
+
+    /// Set time in seconds or a feasibility tolerance.
+    Status trySetOption(DoubleOption option, double value) @trusted @nogc
+    {
+        if (!isOpen) return closed;
+        string name;
+        double minimum = 0;
+        switch (option)
+        {
+            case DoubleOption.timeLimit: name = "time_limit"; break;
+            case DoubleOption.primalTolerance:
+                name = "primal_feasibility_tolerance"; minimum = 1e-10; break;
+            case DoubleOption.dualTolerance:
+                name = "dual_feasibility_tolerance"; minimum = 1e-10; break;
+            default: return invalid("Unknown floating-point option");
+        }
+        if (!(value >= minimum) || (value == double.infinity && option != DoubleOption.timeLimit))
+            return invalid(name);
+        return nativeStatus(native!(c.Highs_setDoubleOptionValue)(handle, name.ptr, value), name);
+    }
+
+    /// ditto
+    void setOption(DoubleOption option, double value) @safe { trySetOption(option, value).orThrow(); }
+
+    /// Set a nonnegative iteration limit. Index.max restores the native default.
+    Status trySetOption(IntOption option, long value) @trusted @nogc
+    {
+        if (!isOpen) return closed;
+        string name;
+        switch (option)
+        {
+            case IntOption.simplexIterationLimit: name = "simplex_iteration_limit"; break;
+            default: return invalid("Unknown integer option");
+        }
+        if (value < 0 || value > Index.max) return invalid(name);
+        return nativeStatus(native!(c.Highs_setIntOptionValue)(handle, name.ptr, cast(Index) value), name);
+    }
+
+    /// ditto
+    void setOption(IntOption option, long value) @safe { trySetOption(option, value).orThrow(); }
+
+    /// Accept exactly "on", "off" or "choose". Only terminated literals cross the ABI.
+    Status trySetPresolve(scope const(char)[] value) @trusted @nogc
+    {
+        if (!isOpen) return closed;
+        string mode;
+        if (value == "on") mode = "on";
+        else if (value == "off") mode = "off";
+        else if (value == "choose") mode = "choose";
+        else return invalid("Expected presolve on, off or choose");
+        return nativeStatus(native!(c.Highs_setStringOptionValue)(handle, "presolve", mode.ptr),
+            "presolve");
+    }
+
+    /// ditto
+    void setPresolve(scope const(char)[] value) @safe { trySetPresolve(value).orThrow(); }
 
     /// Update one column without resubmitting the matrix.
     Status tryChangeColBounds(size_t col, double lower, double upper) @trusted @nogc
@@ -458,4 +538,34 @@ version (unittest)
     assert(owner.value.tryChangeColCost(0, -1).ok);
     auto next = owner.value.trySolveInto(SolveBuffers(x[]));
     assert(next.status.ok && x[0] == 2);
+}
+
+@safe unittest
+{
+    auto solver = Solver.create();
+    solver.setOption(BoolOption.logToConsole, false);
+    solver.setOption(BoolOption.output, true);
+    solver.setOption(DoubleOption.timeLimit, double.infinity);
+    solver.setOption(DoubleOption.primalTolerance, 1e-8);
+    solver.setOption(DoubleOption.dualTolerance, 1e-8);
+    assert(!solver.trySetOption(DoubleOption.timeLimit, double.nan).ok);
+    assert(!solver.trySetOption(DoubleOption.primalTolerance, 0).ok);
+    assert(!solver.trySetOption(IntOption.simplexIterationLimit, -1).ok);
+    static if (Index.sizeof < long.sizeof)
+        assert(!solver.trySetOption(IntOption.simplexIterationLimit, long.max).ok);
+    assert(!solver.trySetPresolve("off\0on").ok);
+    assertThrown!HighsException(solver.setPresolve("invalid"));
+    solver.setPresolve("off");
+    solver.setOption(IntOption.simplexIterationLimit, 0);
+    solver.load(exampleLP());
+    double[2] x = 97;
+    auto stopped = solver.trySolveInto(SolveBuffers(x[]));
+    assert(stopped.status.code == Code.warning && stopped.value.warning);
+    assert(stopped.value.modelStatus == ModelStatus.iterationLimit);
+    assert(!stopped.value.hasPrimal && isNaN(stopped.value.objective));
+    assert(x[0] == 97 && x[1] == 97);
+    solver.setOption(IntOption.simplexIterationLimit, Index.max);
+    assert(solver.solve().modelStatus == ModelStatus.optimal);
+    solver.close();
+    assert(solver.trySetPresolve("on").code == Code.invalidState);
 }
