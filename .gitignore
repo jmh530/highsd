@@ -1,0 +1,10 @@
+**/.dub/
+**/dub.selections.json
+**/build/
+/highsd-test-*
+/highsd.lib
+/libhighsd.a
+*.pdb
+*.obj
+*.o
+*.ilk

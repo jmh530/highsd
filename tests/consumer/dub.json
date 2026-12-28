@@ -1,0 +1,5 @@
+{
+    "name": "highsd-consumer",
+    "targetPath": "build",
+    "dependencies": {"highsd": {"path": "../.."}}
+}
