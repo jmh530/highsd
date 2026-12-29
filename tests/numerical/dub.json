@@ -1,0 +1,5 @@
+{
+    "name": "highsd-numerical",
+    "targetPath": "build",
+    "dependencies": {"highsd": {"path": "../.."}}
+}

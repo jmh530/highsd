@@ -386,6 +386,7 @@ each compiler and ABI. Run the commands below with DMD and LDC.
 
 ```sh
 dub test --compiler=dmd --skip-registry=all
+dub run --root=tests/numerical --build=release --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --build=release --compiler=dmd --skip-registry=all
 dub run --root=example --compiler=dmd --skip-registry=all
@@ -394,7 +395,13 @@ dub run --root=benchmarks/repeated --build=release --compiler=dmd --skip-registr
 dub build --build=docs --compiler=dmd --skip-registry=all
 ```
 
-The separate consumer checks every model class using release-active checks.
+The [numerical tests](../tests/numerical/source/app.d) check sparse LP
+optima and duals with and without row scaling, constrained convex QPs and
+binary knapsacks with independently enumerated optima. They also cycle
+through 500 solver lifetimes, moving each solver and checking the solution
+buffers before and after an infeasible solve. These checks run in release
+mode, as do the checks in the separate [consumer](../tests/consumer/source/app.d).
+
 On Windows, test with the standard upstream DLL, which also exports
 `printf`. Run `./tests/consumer/check-imports.ps1` in Developer PowerShell
 after each consumer build. It uses `dumpbin` to check that the executable
@@ -404,8 +411,28 @@ imports only `Highs_*` functions from `highs.dll`. When updating HiGHS,
 To test ABI rejection on Linux after building the consumer, set
 `LD_LIBRARY_PATH` for that process alone to the opposite-width installation's
 lib directory and run `tests/consumer/build/highsd-consumer --expect-mismatch`.
-The benchmark alternates bound changes, checks all four vectors and measures
-two batches of 1,000 solves per method in opposite orders. It rejects any
-D GC allocation on the caller path using `GC.allocatedInCurrentThread`.
-Timing includes validation, updates, optimization and result checks. Native
-allocation requests are outside this measurement.
+
+The [repeated-solve benchmark](../benchmarks/README.md) compares owned
+snapshots and caller buffers. It checks all four vectors and rejects D GC
+allocations on the caller path. See the [release checklist](0.1.0.md)
+for native sanitizer checks.
+
+### Test a versioned dependency
+
+The usual consumer depends on the checkout by path. To check the same
+program with an exact version in its `dub.json`, run the following from
+the repository root after [native setup](native.md). Use Python 3.8 or
+later. On Windows you can substitute `py -3` for `python3`.
+
+```sh
+python3 tests/versioned.py dmd 0.1.0
+python3 tests/versioned.py ldc2 0.1.0
+```
+
+The [script](../tests/versioned.py) creates a temporary application and
+an empty `DUB_HOME`. It registers the checkout with `dub add-local`, checks
+that `dub describe` resolves the expected directory and version, then
+runs the consumer in release mode. The script directs DUB's temporary
+builds to the same disposable directory so it leaves existing library
+files in the checkout untouched. This works before tagging and uses no
+registry access.

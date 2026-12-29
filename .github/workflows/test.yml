@@ -71,6 +71,7 @@ jobs:
             $env:PATH = "$(Split-Path $dumpbin);$env:PATH"
           }
           dub test --compiler="$env:DC" --skip-registry=all
+          dub run --root=tests/numerical --build=release --compiler="$env:DC" --skip-registry=all
           foreach ($mode in 'debug', 'release') {
             dub run --root=tests/consumer --compiler="$env:DC" --build=$mode --skip-registry=all
             if ($IsWindows) { & ./tests/consumer/check-imports.ps1 }

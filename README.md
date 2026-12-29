@@ -9,7 +9,7 @@ and imports the installed HiGHS C header directly through ImportC.
 
 [Build and run](#build-and-run) · [Reuse a solver](#modify-and-solve-again) ·
 [Results and errors](#check-the-outcome) · [Model and solver guide](docs/guide.md) ·
-[API reference](docs/guide.md#api-reference)
+[API reference](docs/guide.md#api-reference) · [Changelog](CHANGELOG.md)
 
 ## A first solve
 
@@ -172,7 +172,9 @@ use `import c = highsd.raw;` and manage native handles yourself.
 On Windows the [standard shared build](docs/native.md#windows-x64-powershell)
 works with DMD and LDC. DUB links the Microsoft stdio library before HiGHS.
 macOS, GDC, static linking and other HiGHS releases are unverified. There
-is no mixed-integer QP support. See [development checks](docs/guide.md#verification).
+is no mixed-integer QP support. See [development checks](docs/guide.md#verification),
+[repeated-solve benchmark](benchmarks/README.md) and the
+[0.1.0 release checklist](docs/0.1.0.md).
 
 ## License
 
