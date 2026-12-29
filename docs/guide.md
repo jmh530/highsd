@@ -432,5 +432,7 @@ python3 tests/versioned.py ldc2 0.1.0
 The [script](../tests/versioned.py) creates a temporary application and
 an empty `DUB_HOME`. It registers the checkout with `dub add-local`, checks
 that `dub describe` resolves the expected directory and version, then
-runs the consumer in release mode. The registration disappears with the
-temporary directory. This works before tagging and uses no registry access.
+runs the consumer in release mode. The script directs DUB's temporary
+builds to the same disposable directory so it leaves existing library
+files in the checkout untouched. This works before tagging and uses no
+registry access.

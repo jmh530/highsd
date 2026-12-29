@@ -19,8 +19,10 @@ def check(compiler, version):
         manifest = {"name": "versioned-consumer", "dependencies": {"highsd": version}}
         (app / "dub.json").write_text(json.dumps(manifest), encoding="utf-8")
 
-        # Both the registration and the version selection are disposable.
-        env = dict(os.environ, DUB_HOME=str(root / "dub"))
+        # DUB_HOME isolates registration. --temp-build keeps the library out
+        # of the checkout and uses the OS temp directory for its build cache.
+        env = dict(os.environ, DUB_HOME=str(root / "dub"),
+                   TMPDIR=directory, TMP=directory, TEMP=directory)
 
         def dub(*args, capture=False):
             return subprocess.run(
@@ -35,7 +37,7 @@ def check(compiler, version):
         if package["version"] != version or not repo.samefile(package["path"]):
             raise RuntimeError(f"Unexpected highsd {package['version']} at {package['path']}")
         print(f"Resolved highsd {version} at {repo} with {compiler}", flush=True)
-        dub("run", dc, "--build=release")
+        dub("run", dc, "--build=release", "--temp-build")
 
 
 if __name__ == "__main__":
