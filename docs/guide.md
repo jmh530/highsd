@@ -386,6 +386,7 @@ each compiler and ABI. Run the commands below with DMD and LDC.
 
 ```sh
 dub test --compiler=dmd --skip-registry=all
+dub run --root=tests/numerical --build=release --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --build=release --compiler=dmd --skip-registry=all
 dub run --root=example --compiler=dmd --skip-registry=all
@@ -394,7 +395,13 @@ dub run --root=benchmarks/repeated --build=release --compiler=dmd --skip-registr
 dub build --build=docs --compiler=dmd --skip-registry=all
 ```
 
-The separate consumer checks every model class using release-active checks.
+The [numerical tests](../tests/numerical/source/app.d) check sparse LP
+optima and duals with and without row scaling, constrained convex QPs and
+binary knapsacks with independently enumerated optima. They also cycle
+through 500 solver lifetimes, moving each solver and checking the solution
+buffers before and after an infeasible solve. These checks run in release
+mode, as do the checks in the separate [consumer](../tests/consumer/source/app.d).
+
 On Windows, test with the standard upstream DLL, which also exports
 `printf`. Run `./tests/consumer/check-imports.ps1` in Developer PowerShell
 after each consumer build. It uses `dumpbin` to check that the executable
