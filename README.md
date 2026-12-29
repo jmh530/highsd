@@ -1,12 +1,15 @@
 # highsd
 
-Solve linear programs, mixed-integer linear programs and continuous convex
-quadratic programs in D with [HiGHS](https://highs.dev/). Describe a model
-with D arrays, solve it once or update it between solves. The wrapper uses
-Phobos and the installed HiGHS shared library. It has no DUB registry dependencies.
+[![Tests on master](https://github.com/jmh530/highsd/actions/workflows/test.yml/badge.svg?branch=master&event=push)](https://github.com/jmh530/highsd/actions/workflows/test.yml?query=branch%3Amaster)
 
-[Install HiGHS](docs/native.md) · [Model and solver guide](docs/guide.md) ·
-[Generate the API reference](docs/guide.md#api-reference)
+Solve linear programs, mixed-integer linear programs and continuous convex
+quadratic programs in D with [HiGHS](https://highs.dev/). Describe a model with
+D arrays, solve it once or update it between solves. The wrapper uses Phobos
+and imports the installed HiGHS C header directly through ImportC.
+
+[Build and run](#build-and-run) · [Reuse a solver](#modify-and-solve-again) ·
+[Results and errors](#check-the-outcome) · [Model and solver guide](docs/guide.md) ·
+[API reference](docs/guide.md#api-reference)
 
 ## A first solve
 
@@ -33,8 +36,9 @@ void main() @safe
 }
 ```
 
-After [setup](#local-installation), run [the example](example/source/app.d) with
-`dub run --root=example --skip-registry=all`. It prints `5.75 at [0.5, 2.25]`.
+The [example](example/source/app.d) prints `5.75 at [0.5, 2.25]`.
+The minimum includes the constant 3. At that point the three row sums
+are `[2.25, 5, 6]`, available in `result.rowValue`.
 
 Each variable is a column. Each constraint is a row. The call to `csc`
 groups the coefficients by variable, with the two entries for x followed
@@ -42,14 +46,29 @@ by the three for y. The guide [walks through the arrays](docs/guide.md#building-
 If you omit `sense` and `offset`, the model minimizes the objective
 with a constant term of zero.
 
-## Local installation
+## Build and run
 
-Use DMD or LDC with a D frontend version of 2.112.0 or later, DUB and a
-C preprocessor. Follow the [Windows or Linux setup instructions](docs/native.md)
-to install HiGHS 1.16.1 and select its headers and shared library. Run
-the commands in the same shell where you set the environment variables.
+You need DUB, a C preprocessor and a D compiler. Use DMD or LDC with
+D frontend 2.112.0 or later. Clone the repository and enter the checkout.
 
-To try this unpublished checkout from another project, create a
+```sh
+git clone https://github.com/jmh530/highsd.git
+cd highsd
+```
+
+Install the **HiGHS 1.16.1 shared library and headers** using the
+[Windows](docs/native.md#windows-x64-powershell) or
+[Linux](docs/native.md#linux-x86-64) instructions. The wrapper has no
+third-party D dependencies. In the same shell, run the example from the checkout.
+Substitute `ldc2` for `dmd` to use LDC.
+
+```sh
+dub run --root=example --compiler=dmd --skip-registry=all
+```
+
+### Use highsd in your own application
+
+To try the development version in another project, create a
 `first-solve` directory alongside `highsd`. Save the first example as
 `first-solve/source/app.d` and use the following `first-solve/dub.json`.
 
@@ -78,21 +97,31 @@ auto original = solver.solve();
 solver.changeColBounds(1, 1, 2);
 double[2] point;
 auto revised = solver.solveInto(SolveBuffers(colValue: point[]));
-if (revised.hasPrimal) writeln(revised.objective, " at ", point[]);
+if (revised.hasPrimal) writeln(revised.objective, " at ", point);
 solver.close();
 if (original.hasPrimal) writeln(original.colValue); // [0.5, 2.25]
 ```
 
 The first call returns a snapshot that survives changes to the model and
 closing the solver. The second writes variable values into `point`.
-A local solver closes automatically at scope exit. See
-[ownership and storage](docs/guide.md#reuse-and-storage) for details.
+A local solver closes automatically at scope exit. The
+[supplier example](docs/guide.md#example-with-two-suppliers) shows how to
+reuse stack arrays and handle an infeasible order in the same loop.
 
 ## Check the outcome
 
-`solve` throws `HighsException` for invalid input, an incompatible library
-or a failed HiGHS call. To handle these failures explicitly, use `trySolve`
-in place of the first example's call to `solve` and its output block.
+`solve` throws `HighsException` for invalid input, a detected library
+mismatch or a failed HiGHS call. Choose how to handle these errors and
+where the solution vectors go.
+
+| Task | Throw on failure | Check the returned status |
+| --- | --- | --- |
+| Solve once and keep a snapshot | `solve(lp)` | `trySolve(lp)` |
+| Solve a loaded model and keep a snapshot | `solver.solve()` | `solver.trySolve()` |
+| Write selected vectors into your arrays | `solver.solveInto(buffers)` | `solver.trySolveInto(buffers)` |
+
+For example, replace the solve and output lines in the first example
+with the following code.
 
 ```d
 auto attempt = trySolve(lp);
@@ -111,13 +140,20 @@ HiGHS may have proved the model infeasible or reached a limit with a
 feasible point. Check `hasPrimal` before using that point and
 `modelStatus == ModelStatus.optimal` before calling it optimal.
 
-## Other models and the raw API
+## Working with HiGHS
 
-Set `integrality` on a `LinearProgram` to one `VariableType` per column.
-For binary variables use `VariableType.integer` with bounds [0, 1].
-Use `QuadraticProgram(linear, hessian)` for continuous minimization with a
-positive semidefinite Hessian in lower-triangular CSC. See the
-[model examples, solver options and results](docs/guide.md).
+- [Sparse models](docs/guide.md#building-the-constraint-matrix) use zero-based
+  compressed sparse column (CSC) storage. Use `Index` for offsets and row numbers.
+- [Integer and binary variables](docs/guide.md#integer-variables) use
+  `LinearProgram.integrality`. For a binary variable, use `VariableType.integer`
+  with bounds 0 and 1.
+- [Quadratic objectives](docs/guide.md#quadratic-objective) use
+  `QuadraticProgram(linear, hessian)`. Supply the lower triangle of a positive
+  semidefinite Hessian for continuous minimization.
+- [Solver options](docs/guide.md#options) control logging, presolve, tolerances
+  and limits. A new solver is quiet.
+- See [results and storage](docs/guide.md#who-owns-the-results) for when
+  to read each array and which calls avoid D garbage collector allocations.
 
 Use `import highsd;` for the D interface. For direct access to the
 [HiGHS C API](https://ergo-code.github.io/HiGHS/dev/interfaces/c_api/),
@@ -127,6 +163,8 @@ use `import c = highsd.raw;` and manage native handles yourself.
 
 | Platform | D compilers tested | HighsInt |
 | --- | --- | --- |
+| GitHub Actions, Windows Server 2022 and Ubuntu 24.04 x86-64 | DMD 2.114.0 and LDC 1.43.0 | 32 and 64 bits |
+| GitHub Actions, Ubuntu 24.04 x86-64 | DMD 2.112.0 | 32 bits |
 | Windows x64, MSVC linker 14.44 | DMD 2.112.0, 2.113.0 and 2.114.0, LDC 1.43.0 | 32 and 64 bits |
 | Windows x64, MSVC linker 14.35 (C API DLL) | DMD 2.112.0 and 2.113.0, LDC 1.43.0 | 32 and 64 bits |
 | Ubuntu 22.04 x86-64 under WSL2 | DMD 2.112.0 and 2.114.0, LDC 1.43.0 | 32 and 64 bits |
@@ -135,6 +173,8 @@ On Windows the [standard shared build](docs/native.md#windows-x64-powershell)
 works with DMD and LDC. DUB links the Microsoft stdio library before HiGHS.
 macOS, GDC, static linking and other HiGHS releases are unverified. There
 is no mixed-integer QP support. See [development checks](docs/guide.md#verification).
+
+## License
 
 Original wrapper code uses the [MIT license](LICENSE). HiGHS is installed
 separately under [its own MIT license](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/LICENSE.txt).
