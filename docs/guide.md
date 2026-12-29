@@ -391,6 +391,7 @@ dub run --root=tests/consumer --build=release --compiler=dmd --skip-registry=all
 dub run --root=example --compiler=dmd --skip-registry=all
 dub run --root=example/buffers --compiler=dmd --skip-registry=all
 dub run --root=benchmarks/repeated --build=release --compiler=dmd --skip-registry=all
+dub build --build=docs --compiler=dmd --skip-registry=all
 ```
 
 The separate consumer checks every model class using release-active checks.

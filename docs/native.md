@@ -58,6 +58,24 @@ dub run --root=tests/consumer --compiler=dmd --skip-registry=all
 The consumer prints `HiGHS 1.16.1 / 32-bit HighsInt` for the default
 build. With that check complete you can [run the example](../README.md#a-first-solve).
 
+### LDC and paths with spaces
+
+On Windows, DUB 1.42.0 with LDC 1.43.0 can report
+`unrecognized file extension obj` followed by `-vcolumns` in two cases.
+
+- For `dub run`, an absolute `--root` path containing spaces can trigger
+  the error. Run the command inside the application directory or use a
+  relative path such as `--root=example` from the highsd checkout.
+- For `dub test`, a DUB cache outside the checkout can trigger the same
+  error if its path contains spaces. This can happen even without
+  `--root`. From the highsd checkout, try a project-local cache in a
+  fresh PowerShell session after selecting HiGHS.
+
+```powershell
+$env:DUB_HOME = Join-Path $PWD '.dub\verification'
+dub test --compiler=ldc2 --skip-registry=all --force
+```
+
 ### Windows import library
 
 HiGHS 1.16.1 enables [automatic DLL exports](https://cmake.org/cmake/help/latest/prop_tgt/WINDOWS_EXPORT_ALL_SYMBOLS.html)
@@ -177,7 +195,7 @@ Windows installation, use the explicit paths above.
 | The program cannot load the DLL or shared object | Check `PATH` on Windows or `LD_LIBRARY_PATH` on Linux. This failure can occur before D code runs. |
 | `Code.incompatibleLibrary` | Check for another HiGHS version or integer width earlier in the loader search path. Rebuild the D application with `--force`. |
 | LNK2005 for `printf` | Check the [Windows library order](#windows-import-library). |
-| LDC reports `unrecognized file extension obj` followed by `-vcolumns` on Windows | With DUB 1.42.0 and LDC 1.43.0, an absolute `--root` path containing spaces can trigger this error. Run `dub run` inside the application directory or use a relative path such as `--root=example` from the checkout. |
+| LDC reports `unrecognized file extension obj` followed by `-vcolumns` on Windows | Check [the application and DUB cache paths](#ldc-and-paths-with-spaces). |
 
 ## How the import works
 
