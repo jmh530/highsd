@@ -90,8 +90,16 @@ cd highsd
 dub run --root=example --compiler=dmd --skip-registry=all
 ```
 
-To use this checkout in a sibling application, replace `"~>0.1.0"` in
-the manifest above with `{"path": "../highsd"}`.
+To use the checkout in `first-solve`, put the two directories side by side.
+In `first-solve/dub.json`, replace `"~>0.1.0"` with `{"path": "../highsd"}`.
+If you already ran the example with the registry package, DUB can keep using
+the version recorded in `dub.selections.json`. Run these commands from
+`first-solve` to refresh the selection for highsd and try the local code.
+
+```sh
+dub upgrade highsd --skip-registry=all
+dub run --compiler=dmd --skip-registry=all
+```
 
 ## Modify and solve again
 
