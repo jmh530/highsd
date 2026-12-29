@@ -2,7 +2,7 @@
 ///
 /// Models borrow their arrays. Keep those arrays alive and unchanged while
 /// you use the model. After `Solver.load` returns, the solver has its own
-/// copy. Use `validate` to check the data before opening a solver.
+/// copy. Use $(LINK2 #validate, validate) to check the data before opening a solver.
 ///
 /// See_Also: $(LINK2 package.html, Getting started) · $(LINK2 solver.html, Solving and options)
 module highsd.model;
@@ -52,6 +52,8 @@ Csc csc(return scope const(Index)[] starts, return scope const(Index)[] indices,
 /// Store the coefficients of two row sums, x + 3z and 2x. The y column is empty.
 @safe unittest
 {
+    import highsd;
+
     auto a = csc([0, 2, 2, 3], [0, 1, 0], [1, 2, 3]);
     assert(a.starts[1] == a.starts[2]);
     assert(a.values[a.starts[2]] == 3);
@@ -73,6 +75,11 @@ enum VariableType : Index
 /// plus `offset`. Each matrix row gives a weighted sum of the variables.
 /// Equal row bounds impose an equality. Use `-double.infinity` for a missing
 /// lower bound and `double.infinity` for a missing upper bound.
+///
+/// For n variables and m constraints, supply n costs, n pairs of column
+/// bounds and m pairs of row bounds. A model with only variable bounds
+/// has two empty row slices and n + 1 zero offsets in its matrix.
+/// Set `sense` to `Sense.maximize` to maximize the objective.
 struct LinearProgram
 {
     /// One finite objective coefficient per variable. Its length sets the column count.
@@ -102,6 +109,25 @@ struct LinearProgram
     }
 }
 
+/// Maximize 2x + y with binary x, continuous y and x + y ≤ 1.5.
+@safe unittest
+{
+    import highsd;
+    import std.math : abs;
+
+    auto model = LinearProgram(
+        cost: [2, 1], colLower: [0, 0], colUpper: [1, 1],
+        rowLower: [-double.infinity], rowUpper: [1.5],
+        matrix: csc([0, 1, 2], [0, 0], [1, 1]),
+        sense: Sense.maximize,
+        integrality: [VariableType.integer, VariableType.continuous]
+    );
+    auto result = solve(model);
+    assert(result.modelStatus == ModelStatus.optimal && result.hasPrimal);
+    assert(abs(result.colValue[0] - 1) < 1e-8 && abs(result.colValue[1] - 0.5) < 1e-8);
+    assert(!result.hasDual);
+}
+
 /// A continuous convex quadratic minimization problem.
 ///
 /// HiGHS minimizes `0.5 * x'Qx + cost' x + offset`. To represent a term
@@ -114,6 +140,23 @@ struct QuadraticProgram
     LinearProgram linear;
     /// Lower triangle of Q in CSC format, with one row and column per variable.
     Csc hessian;
+}
+
+/// Minimize x² + xy + y² − 4x − 5y with nonnegative x and y.
+/// The first column of Q stores the diagonal 2 and the cross term 1.
+/// The second stores only the diagonal 2.
+@safe unittest
+{
+    import highsd;
+    import std.math : abs;
+
+    auto linear = LinearProgram([-4, -5], [0, 0], [double.infinity, double.infinity],
+        null, null, csc([0, 0, 0], null, null));
+    auto qp = QuadraticProgram(linear, csc([0, 2, 3], [0, 1, 1], [2, 1, 2]));
+    auto result = solve(qp);
+    assert(result.modelStatus == ModelStatus.optimal && result.hasPrimal);
+    assert(abs(result.colValue[0] - 1) < 1e-6 && abs(result.colValue[1] - 2) < 1e-6);
+    assert(abs(result.objective + 7) < 1e-7);
 }
 
 package bool validBounds(double lo, double hi) @safe pure nothrow @nogc

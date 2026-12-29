@@ -34,6 +34,6 @@ void main() @safe
         writeln("Demand ", demand, "  ", info.modelStatus);
         // Without a feasible point the array still holds the previous delivery.
         if (info.hasPrimal)
-            writeln("  Order ", quantities[], " for a total cost of ", info.objective);
+            writeln("  Order ", quantities, " for a total cost of ", info.objective);
     }
 }

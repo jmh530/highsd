@@ -58,7 +58,7 @@ jobs:
       - uses: dlang-community/setup-dlang@v2
         with:
           compiler: ${{ matrix.compiler }}
-      - name: Test library and downstream applications offline
+      - name: Run offline tests and build the API reference
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -78,3 +78,4 @@ jobs:
           dub run --root=example --compiler="$env:DC" --skip-registry=all
           dub run --root=example/buffers --compiler="$env:DC" --skip-registry=all
           dub run --root=benchmarks/repeated --build=release --compiler="$env:DC" --skip-registry=all
+          dub build --build=docs --compiler="$env:DC" --skip-registry=all

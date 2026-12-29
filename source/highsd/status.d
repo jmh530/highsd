@@ -1,9 +1,11 @@
 /// Handle errors with a status code or an exception.
 ///
-/// A checked operation returns `Status` or `Checked!T`. Inspect
-/// `status.ok` before reading a value. The corresponding convenience
-/// operation throws `HighsException` on failure. Neither form treats a
-/// mathematical outcome such as infeasibility as an API failure.
+/// A checked operation returns $(LINK2 #Status, Status) for an action
+/// such as loading a model or $(LINK2 #Checked, Checked!T) when it also
+/// produces a value. Inspect `status.ok` before reading that value.
+/// The corresponding convenience operation throws `HighsException` on
+/// failure. Both forms report mathematical outcomes such as infeasibility
+/// in the solve result.
 ///
 /// See_Also: $(LINK2 package.html, Getting started) · $(LINK2 result.html, Results and buffers)
 module highsd.status;
@@ -72,6 +74,9 @@ class HighsException : Exception
 ///
 /// Check `result.status.ok` before using `result.value`. Alternatively,
 /// call `result.orThrow()` to get the value or raise an exception.
+/// A default-initialized result has status `Code.uninitialized`.
+/// A warning counts as success in both forms. Inspect `result.status.detail`
+/// for the operation that produced it.
 @mustuse struct Checked(T)
 {
     /// Indicates whether the operation produced a usable value.

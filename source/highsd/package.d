@@ -1,12 +1,19 @@
 /// Solve linear, mixed-integer linear and continuous convex quadratic programs.
 ///
-/// Import `highsd` to use the model types, solver, results and checked operations.
-/// Use `solve` for a single model. Create a `Solver` to change bounds,
-/// set options or reuse output arrays. Import `highsd.raw` separately for
-/// direct access to the installed HiGHS C API.
+/// Import `highsd` and describe your variables and constraints with a
+/// $(LINK2 model.html#LinearProgram, LinearProgram). For a quadratic objective,
+/// add a lower-triangular Hessian with $(LINK2 model.html#QuadraticProgram, QuadraticProgram).
+/// Both models borrow their input arrays.
+///
+/// Call $(LINK2 solver.html#solve, solve) once for an owned snapshot or
+/// create a $(LINK2 solver.html#Solver, Solver) to change bounds, set options
+/// or reuse output arrays. Use $(LINK2 solver.html#trySolve, trySolve)
+/// to check API failures explicitly. Import `highsd.raw` separately for
+/// the installed HiGHS C API.
 ///
 /// A successful call can still report an infeasible or unbounded model.
-/// Check `modelStatus` for the outcome and `hasPrimal` before reading
+/// Check $(LINK2 result.html#ModelStatus, modelStatus) for the outcome
+/// and $(LINK2 result.html#SolveInfo.hasPrimal, hasPrimal) before reading
 /// the objective or variable values.
 ///
 /// See_Also:

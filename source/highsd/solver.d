@@ -1,9 +1,15 @@
 /// Solve a single model or reuse a HiGHS solver across related problems.
 ///
-/// Use `solve(model)` for a snapshot. Use `Solver.create()` when you want
-/// to set options, revise a loaded model or write into your own arrays.
-/// The `try` forms return a status for argument, state and native API errors.
-/// The other forms raise `HighsException` for the same failures.
+/// Use $(LINK2 #solve, solve) for a snapshot. To set options or revise a
+/// model, call $(LINK2 #Solver.create, Solver.create) and then
+/// $(LINK2 #Solver.load, load). Each call to $(LINK2 #Solver.solve, Solver.solve)
+/// returns a fresh snapshot. Use $(LINK2 #Solver.solveInto, solveInto)
+/// to write selected vectors into your own arrays.
+///
+/// The `try` forms report errors through $(LINK2 status.html#Status, Status)
+/// or $(LINK2 status.html#Checked, Checked!T). The other forms raise
+/// `HighsException` for the same failures.
+/// Both forms report infeasibility or a limit through `modelStatus`.
 ///
 /// See_Also:
 /// $(LINK2 package.html, Getting started) · $(LINK2 model.html, Models) ·
@@ -73,11 +79,14 @@ enum IntOption
 /// A solver cannot be copied. Transfer ownership with `core.lifetime.move`.
 /// Keep each solver on one thread and never move or close it during a call.
 /// Options survive a model replacement. Changes to a loaded model take
-/// effect on the next solve.
+/// effect on the next solve. Bound changes replace both endpoints. To
+/// change the matrix, variable types or objective offset, load a new model.
 ///
 /// Checked operations on a closed solver return `Code.invalidState`.
 /// Solving and changing coefficients or bounds also require a loaded model.
 /// HiGHS may allocate native memory even in methods marked `@nogc`.
+/// The checked API handles failures reported by HiGHS. It cannot turn
+/// native allocation failures or escaping C++ exceptions into a status.
 struct Solver
 {
     private struct State
@@ -346,6 +355,26 @@ struct Solver
     /// Throws: `HighsException` if `trySetPresolve` fails.
     void setPresolve(scope const(char)[] value) @safe { trySetPresolve(value).orThrow(); }
 
+    /// Disable presolve so that the simplex iteration limit applies to the
+    /// original problem. A warning can still carry a useful stopping reason.
+    @safe unittest
+    {
+        import highsd;
+
+        auto solver = Solver.create();
+        solver.setPresolve("off");
+        solver.setOption(IntOption.simplexIterationLimit, 0);
+        solver.load(LinearProgram([1], [0], [4], [2], [3], csc([0, 1], [0], [1])));
+        auto attempt = solver.trySolve();
+        assert(attempt.status.ok && attempt.value.warning);
+        assert(attempt.value.modelStatus == ModelStatus.iterationLimit);
+        assert(!attempt.value.hasPrimal);
+        solver.setOption(IntOption.simplexIterationLimit, Index.max);
+        auto result = solver.solve();
+        assert(result.modelStatus == ModelStatus.optimal && result.hasPrimal);
+        assert(result.colValue[0] == 2);
+    }
+
     /// Replace both bounds of variable `col` without reloading the matrix.
     /// Columns start at zero. Use equal bounds to fix the variable, or
     /// `-double.infinity` and `double.infinity` to remove both bounds.
@@ -541,6 +570,8 @@ struct Solver
     /// still contains the solution to the original problem.
     @safe unittest
     {
+        import highsd;
+
         auto solver = Solver.create();
         solver.load(LinearProgram([1], [0], [4], [2], [3], csc([0, 1], [0], [1])));
         auto original = solver.solve();
@@ -640,6 +671,8 @@ Checked!SolveResult trySolve(Model)(scope const Model model) @safe
 /// An infeasible model is a valid result of a successful call.
 @safe unittest
 {
+    import highsd;
+
     auto lp = LinearProgram([1], [0], [1], [2], [double.infinity],
         csc([0, 1], [0], [1]));
     auto attempt = trySolve(lp);
@@ -663,6 +696,8 @@ SolveResult solve(Model)(scope const Model model) @safe
 /// Choose at most one of two binary variables.
 @safe unittest
 {
+    import highsd;
+
     auto mip = LinearProgram([1, 2], [0, 0], [1, 1], [0], [1],
         csc([0, 1, 2], [0, 0], [1, 1]), Sense.maximize,
         integrality: [VariableType.integer, VariableType.integer]);
@@ -880,12 +915,6 @@ version (unittest)
     }
     foreach (i, v; r.rowValue)
         assert(v >= mip.rowLower[i] - 1e-8 && v <= mip.rowUpper[i] + 1e-8);
-
-    auto mixed = LinearProgram([2, 1], [0, 0], [1, 1], [0], [1.5],
-        csc([0, 1, 2], [0, 0], [1, 1]), Sense.maximize,
-        integrality: [VariableType.integer, VariableType.continuous]);
-    auto m = solve(mixed);
-    assert(abs(m.colValue[0] - 1) < 1e-8 && abs(m.colValue[1] - 0.5) < 1e-8);
 }
 
 version (unittest)
