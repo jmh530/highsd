@@ -10,7 +10,7 @@ The example commands use DMD on Windows and LDC on Linux. Substitute
 
 Use headers, the import or link library and the shared library from the same
 [HiGHS 1.16.1](https://github.com/ERGO-Code/HiGHS/releases/tag/v1.16.1) installation.
-Unpack the release outside the checkout. Use an absolute installation prefix
+Unpack the release outside your project. Use an absolute installation prefix
 without spaces for the ImportC preprocessor. The commands below select
 32-bit indices on a 64-bit machine. For 64-bit indices change
 `-DHIGHSINT64=OFF` to `-DHIGHSINT64=ON` and use a separate build directory
@@ -43,20 +43,24 @@ cmake --build $build --config Release --parallel 4
 cmake --install $build --config Release
 ```
 
-In each new session select the installation. Run the DUB commands from
-the highsd checkout.
+In each new PowerShell session, select the installation.
 
 ```powershell
 $prefix = 'C:\local\highs'
 $env:HIGHS_INCLUDE_DIR = "$prefix\include\highs"
 $env:HIGHS_LIB_DIR = "$prefix\lib"
 $env:PATH = "$prefix\bin;$env:PATH"
+```
+
+You can now [use highsd in your application](../README.md#use-highsd-in-your-own-application).
+If you cloned highsd, you can also check the installation from the checkout.
+
+```powershell
 dub test --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --compiler=dmd --skip-registry=all
 ```
 
-The consumer prints `HiGHS 1.16.1 / 32-bit HighsInt` for the default
-build. With that check complete you can [run the example](../README.md#a-first-solve).
+With the default build, the consumer prints `HiGHS 1.16.1 / 32-bit HighsInt`.
 
 ### LDC and paths with spaces
 
@@ -66,8 +70,8 @@ On Windows, DUB 1.42.0 with LDC 1.43.0 can report
 - For `dub run`, the error can occur when the full path to the application
   contains spaces, even with a relative argument such as
   `--root=../first-solve`. From the highsd checkout, use `--root=example`
-  for the bundled example. For the sibling application in the README,
-  run `cd ../first-solve` and then `dub run --compiler=ldc2 --skip-registry=all`.
+  for the bundled example. For the standalone application in the README,
+  run `dub run --compiler=ldc2` inside `first-solve`.
 - For `dub test`, a DUB cache outside the checkout can trigger the same
   error if its path contains spaces. This can happen even without
   `--root`. From the highsd checkout, try a project-local cache in a
@@ -156,15 +160,21 @@ cmake --build build --config Release --parallel 4
 cmake --install build --config Release
 ```
 
-Return to the highsd checkout. Set the paths in each new shell, replacing
-the example prefix with your installation directory. If the library
-is in `lib64`, use that directory in both library paths.
+Set the paths in each new shell, replacing the example prefix with your
+installation directory. If the library is in `lib64`, use that directory
+in both library paths.
 
 ```sh
 prefix=/absolute/path/to/prefix
 export HIGHS_INCLUDE_DIR="$prefix/include/highs"
 export LIBRARY_PATH="$prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+You can now [use highsd in your application](../README.md#use-highsd-in-your-own-application).
+If you cloned highsd, you can also check the installation from the checkout.
+
+```sh
 dub test --compiler=ldc2 --skip-registry=all
 dub run --root=tests/consumer --compiler=ldc2 --skip-registry=all
 ```
