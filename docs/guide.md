@@ -416,3 +416,21 @@ two batches of 1,000 solves per method in opposite orders. It rejects any
 D GC allocation on the caller path using `GC.allocatedInCurrentThread`.
 Timing includes validation, updates, optimization and result checks. Native
 allocation requests are outside this measurement.
+
+### Test a versioned dependency
+
+The usual consumer depends on the checkout by path. To check the same
+program with an exact version in its `dub.json`, run the following from
+the repository root after [native setup](native.md). Use Python 3.8 or
+later. On Windows you can substitute `py -3` for `python3`.
+
+```sh
+python3 tests/versioned.py dmd 0.1.0
+python3 tests/versioned.py ldc2 0.1.0
+```
+
+The [script](../tests/versioned.py) creates a temporary application and
+an empty `DUB_HOME`. It registers the checkout with `dub add-local`, checks
+that `dub describe` resolves the expected directory and version, then
+runs the consumer in release mode. The registration disappears with the
+temporary directory. This works before tagging and uses no registry access.
