@@ -63,9 +63,11 @@ build. With that check complete you can [run the example](../README.md#a-first-s
 On Windows, DUB 1.42.0 with LDC 1.43.0 can report
 `unrecognized file extension obj` followed by `-vcolumns` in two cases.
 
-- For `dub run`, an absolute `--root` path containing spaces can trigger
-  the error. Run the command inside the application directory or use a
-  relative path such as `--root=example` from the highsd checkout.
+- For `dub run`, the error can occur when the full path to the application
+  contains spaces, even with a relative argument such as
+  `--root=../first-solve`. From the highsd checkout, use `--root=example`
+  for the bundled example. For the sibling application in the README,
+  run `cd ../first-solve` and then `dub run --compiler=ldc2 --skip-registry=all`.
 - For `dub test`, a DUB cache outside the checkout can trigger the same
   error if its path contains spaces. This can happen even without
   `--root`. From the highsd checkout, try a project-local cache in a

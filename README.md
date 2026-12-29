@@ -178,5 +178,10 @@ is no mixed-integer QP support. See [development checks](docs/guide.md#verificat
 
 ## License
 
-Original wrapper code uses the [MIT license](LICENSE). HiGHS is installed
-separately under [its own MIT license](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/LICENSE.txt).
+Codex generated the initial implementation under the direction of maintainer
+[John Michael Hall](https://github.com/jmh530). Contributors license their
+original contributions to highsd under the [MIT License](LICENSE) to the
+extent they hold copyright in them.
+
+HiGHS is installed separately under
+[its own MIT license](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/LICENSE.txt).

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-29)
 
 The first version of highsd provides a D interface to HiGHS 1.16.1 for
 linear programs, mixed-integer linear programs and continuous convex
