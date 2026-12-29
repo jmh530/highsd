@@ -247,6 +247,26 @@ void main() @safe
 native memory. The checked API handles reported errors. Native C++
 exceptions and allocation failures can fall outside that contract.
 
+### Example with two suppliers
+
+The [supplier example](../example/buffers/source/app.d) finds the cheapest
+way to fill three orders. One supplier can deliver four units at a cost
+of 1 each. The other can deliver two at a cost of 3 each. Each order is a
+separate solve. Run it from the checkout with
+`dub run --root=example/buffers --skip-registry=all`.
+
+| Units needed | Quantities from each supplier | Total cost |
+| ---: | --- | ---: |
+| 3 | `[3, 0]` | 3 |
+| 5 | `[4, 1]` | 7 |
+| 7 | Infeasible | — |
+
+`loadSuppliers` builds the model from stack arrays. For each order,
+`meetDemand` changes both bounds of the same row and asks HiGHS to write
+the two quantities into the same array. Both functions are `@safe @nogc`.
+The last order exceeds total capacity. The call succeeds, but `hasPrimal`
+is false. Reading the array then would give the previous order's quantities.
+
 ## Options
 
 A new solver is quiet. Use `solver.setOption(BoolOption.output, true)`
@@ -309,6 +329,7 @@ dub test --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --build=release --compiler=dmd --skip-registry=all
 dub run --root=example --compiler=dmd --skip-registry=all
+dub run --root=example/buffers --compiler=dmd --skip-registry=all
 dub run --root=benchmarks/repeated --build=release --compiler=dmd --skip-registry=all
 ```
 

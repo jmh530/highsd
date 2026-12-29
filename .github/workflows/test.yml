@@ -76,4 +76,5 @@ jobs:
             if ($IsWindows) { & ./tests/consumer/check-imports.ps1 }
           }
           dub run --root=example --compiler="$env:DC" --skip-registry=all
+          dub run --root=example/buffers --compiler="$env:DC" --skip-registry=all
           dub run --root=benchmarks/repeated --build=release --compiler="$env:DC" --skip-registry=all
