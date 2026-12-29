@@ -1,0 +1,5 @@
+{
+    "name": "highsd-buffers",
+    "targetPath": "build",
+    "dependencies": {"highsd": {"path": "../.."}}
+}

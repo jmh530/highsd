@@ -1,5 +1,10 @@
 /// Interpret an optimization result and choose which vectors to retrieve.
 ///
+/// $(LINK2 #SolveResult, SolveResult) owns the available vectors and exposes
+/// the scalar fields of $(LINK2 #SolveInfo, SolveInfo) directly.
+/// $(LINK2 solver.html#Solver.solveInto, Solver.solveInto) returns just
+/// `SolveInfo` and writes selected vectors to $(LINK2 #SolveBuffers, SolveBuffers).
+///
 /// After a successful call, use `modelStatus` to learn why the solve ended.
 /// Check `hasPrimal` and `hasDual` separately to learn which values are usable.
 /// For instance, a time limit can leave a feasible point without proving optimality.
@@ -98,7 +103,8 @@ enum SolutionStatus : Index
     /// Bound on the MIP optimum. A lower bound for minimization, an upper
     /// bound for maximization and NaN when unavailable.
     double mipDualBound;
-    /// Relative MIP gap as a fraction. NaN without an incumbent or a reported gap.
+    /// Relative MIP gap as a fraction. Can be infinite when the incumbent
+    /// objective is zero. NaN without an incumbent or a reported gap.
     double mipGap;
 
     /// True when the objective and primal values are available. With caller
@@ -141,7 +147,10 @@ enum SolutionStatus : Index
 /// An empty slice skips that vector. Pass `SolveBuffers.init` for scalar
 /// results only. Nonempty slices must be aligned, disjoint and exactly the
 /// specified length. The solver borrows them only during the call. Unavailable
-/// vectors leave the corresponding slices untouched.
+/// vectors leave the corresponding slices untouched. This can leave results
+/// from an earlier solve in the array. Check `hasPrimal` or `hasDual` on
+/// the current result before reading it. Validation failures preserve all
+/// buffers. Discard the contents if native solution extraction fails.
 struct SolveBuffers
 {
     /// Space for `solver.numCols` variable values.

@@ -3,9 +3,32 @@
 [First solve](../README.md#a-first-solve) · [Native setup](native.md) ·
 [API reference](#api-reference) · [Verification](#verification)
 
-Jump to [integer variables](#integer-variables), [quadratic objectives](#quadratic-objective),
+Jump to [sparse matrices](#building-the-constraint-matrix),
+[integer variables](#integer-variables), [quadratic objectives](#quadratic-objective),
 [results and errors](#operations-and-outcomes), [repeated solves](#reuse-and-storage)
 or [options](#options).
+
+## Model inputs
+
+Use `import highsd;` for the D interface. Start with a `LinearProgram` for
+**n variables** and **m constraints**. Each variable has its own bounds.
+Each constraint bounds a weighted sum of variables.
+
+| Field | Size | Meaning |
+| --- | --- | --- |
+| `cost` | n | Linear objective coefficients in variable order. |
+| `colLower`, `colUpper` | n each | Bounds on the variables. Equal bounds fix a variable. |
+| `rowLower`, `rowUpper` | m each | Bounds on the row sums. Equal bounds impose an equality. |
+| `matrix` | m × n | Constraint coefficients in [CSC format](#building-the-constraint-matrix). |
+| `sense` | One value | `Sense.minimize` by default, or `Sense.maximize`. |
+| `offset` | One value | Constant added to the objective. Defaults to zero. |
+| `integrality` | Empty or n | Leave empty for a continuous problem, or specify [each variable's type](#integer-variables). |
+
+The model borrows these arrays. Use `double` for coefficients and bounds,
+`Index` for offsets and row numbers, and `VariableType` for integrality.
+Keep the arrays alive through `solve(model)` or `solver.load(model)`.
+A [quadratic program](#quadratic-objective) pairs the same linear data
+with an n × n Hessian.
 
 ## Building the constraint matrix
 
@@ -35,15 +58,18 @@ of both `indices` and `values`. Repeat an offset for an empty column.
 Within each column, sort by row and combine duplicate entries. Use
 `Index[]` for stored offsets and row numbers so their width matches HiGHS.
 
-Use equal row bounds for an equality. Use `-double.infinity` for a
-missing lower bound and `double.infinity` for a missing upper bound.
-Use finite coefficients and offsets. For two variables with no constraints,
+Use `-double.infinity` for a missing lower bound and `double.infinity`
+for a missing upper bound.
+Each lower bound must be at most its upper bound. NaNs are invalid.
+Use finite coefficients and offsets. For two variables with no constraint rows,
 pass `null` for both row bounds and `csc([0, 0, 0], null, null)` for the matrix.
 
 Call `validate(model)` to check the arrays without creating a solver.
-It returns a `Status` and runs the same checks as `load`. HiGHS also
-applies numerical thresholds when loading a valid model. It can drop
-tiny coefficients or treat very large bounds as infinite.
+It returns a `Status` and runs the same D checks as `load`. It cannot
+establish feasibility. HiGHS also applies [numerical thresholds](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/lp_data/HighsOptions.h)
+when loading a model. For example, the default settings can drop a matrix
+entry of `1e-12` with a warning or reject one of `1e25` with a native error.
+Choose units that keep your coefficients away from these extremes.
 
 ## Integer variables
 
@@ -74,8 +100,9 @@ to `VariableType.continuous` selects a continuous linear program.
 For a mixed-integer program (MIP), `mipNodeCount` counts processed search
 nodes. `mipDualBound` bounds the optimum from below for minimization and
 from above for maximization. `mipGap` measures the relative gap between
-that bound and the best feasible objective found so far. A gap of 0.01
-means 1%. Missing counts are −1 and missing bounds or gaps are NaN.
+that bound and the best feasible objective found so far (the incumbent).
+A gap of 0.01 means 1%. A zero incumbent with a nonzero bound gives
+an infinite gap. Missing counts are −1 and missing bounds or gaps are NaN.
 The wrapper never reports dual vectors for a MIP.
 
 ## Quadratic objective
@@ -159,13 +186,21 @@ Read `modelStatus` for the outcome. Only `ModelStatus.optimal` establishes
 optimality within the configured tolerances. An infeasible candidate during
 the search does not prove the model infeasible.
 
-| Outcome | What to read |
+| `ModelStatus` member | What it means |
 | --- | --- |
-| Optimal | Check `hasPrimal` for the objective, variable values and row activities. |
-| Infeasible | HiGHS proved the constraints cannot all hold. There is no feasible point to read. |
-| Unbounded | The objective can improve without limit. A feasible point may still be available. |
-| Limit or interruption | If `hasPrimal` is true, the solver found a feasible point before stopping. |
-| Unbounded or infeasible | HiGHS has not distinguished between those two outcomes. |
+| `optimal` | HiGHS found an optimum within tolerance. Check `hasPrimal` before reading the objective and point. |
+| `infeasible` | HiGHS proved the constraints cannot all hold. |
+| `unbounded` | The objective can improve without limit. A feasible point may still be available. |
+| `unboundedOrInfeasible` | HiGHS has not distinguished between those two outcomes. |
+| `timeLimit`, `iterationLimit`, `solutionLimit`, `memoryLimit` | A limit stopped the solve. A MIP node limit can produce `solutionLimit`. |
+| `interrupt`, `highsInterrupt` | The solve was interrupted. As with a limit, check `hasPrimal` for a feasible point. |
+| `objectiveBound`, `objectiveTarget` | HiGHS reached an objective stopping criterion. |
+| `empty`, `unknown`, `notSet` | The status alone gives no conclusion about optimality or feasibility. |
+
+If `Highs_run` itself fails, the checked API returns `Code.nativeError`
+and the throwing API raises `HighsException`. The error members of
+`ModelStatus` mirror the native enum. Always check the operation's status
+before interpreting a checked result.
 
 `hasPrimal` and `hasDual` describe which solution components are available.
 Without a feasible primal point, `objective` is NaN. Dual vectors require
@@ -196,9 +231,18 @@ A model borrows its arrays. Keep them alive and unchanged while the model
 is in use. HiGHS [copies the data during loading](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/lp_data/Highs.cpp).
 Once `load` returns, changing your arrays has no effect on the loaded
 model. Use the solver's change methods to update it. Row and column
-indices start at zero. If validation rejects a replacement, the previous
-model remains usable. If the native load itself fails, load a model
-successfully before solving again.
+indices start at zero.
+
+- `changeColBounds` and `changeRowBounds` replace both endpoints. To
+  change only one, pass the other endpoint again.
+- `changeColCost` changes one linear cost, leaving any quadratic terms intact.
+- `changeSense` switches a linear or mixed-integer model between
+  minimization and maximization.
+- Call `load` again to change the matrix, Hessian, offset or variable types.
+  You can also replace the entire model with one of a different size or kind.
+
+If validation rejects a replacement, the previous model remains usable.
+If the native load itself fails, load a model successfully before solving again.
 
 ### Who owns the results?
 
@@ -208,6 +252,9 @@ successfully before solving again.
 - `solveInto(buffers)` returns a `SolveInfo` with scalar results and
   writes the requested vectors into your arrays. The solver keeps no
   references to them. Pass `SolveBuffers.init` to skip all vectors.
+
+The same `SolveInfo` fields are available on a snapshot through
+`result.info` or directly, for example `result.objective` and `result.hasDual`.
 
 | Buffer | Required length when requested | Contents | Read when |
 | --- | --- | --- | --- |
@@ -221,6 +268,17 @@ overlap. Give the solver exclusive use of them during the call. Validation
 errors leave all buffers unchanged. When a solution component is unavailable,
 its buffer retains its previous contents. If the native call to extract a
 solution fails, discard all buffer contents.
+
+For example, the [first LP](../README.md#a-first-solve) has row activities
+`[2.25, 5, 6]`. The first constraint has slack and its row dual is zero.
+The other two are at their lower bounds. Each has a row dual of 0.25.
+Increasing either lower bound by a small amount raises the minimum by
+0.25 times that amount while the same basis remains optimal.
+
+### Reuse a variable buffer
+
+Minimize x subject to 0 ≤ x ≤ 4 and 2 ≤ x ≤ 3. Change the constraint
+to x = 3 and reuse the array that held the first solution.
 
 ```d
 import highsd;
@@ -246,6 +304,26 @@ void main() @safe
 `@nogc`. They avoid D garbage collector allocations. HiGHS still allocates
 native memory. The checked API handles reported errors. Native C++
 exceptions and allocation failures can fall outside that contract.
+
+### Example with two suppliers
+
+The [supplier example](../example/buffers/source/app.d) finds the cheapest
+way to fill three orders. One supplier can deliver four units at a cost
+of 1 each. The other can deliver two at a cost of 3 each. Each order is a
+separate solve. Run it from the checkout with
+`dub run --root=example/buffers --skip-registry=all`.
+
+| Units needed | Quantities from each supplier | Total cost |
+| ---: | --- | ---: |
+| 3 | `[3, 0]` | 3 |
+| 5 | `[4, 1]` | 7 |
+| 7 | Infeasible | — |
+
+`loadSuppliers` builds the model from stack arrays. For each order,
+`meetDemand` changes both bounds of the same row and asks HiGHS to write
+the two quantities into the same array. Both functions are `@safe @nogc`.
+The last order exceeds total capacity. The call succeeds, but `hasPrimal`
+is false. Reading the array then would give the previous order's quantities.
 
 ## Options
 
@@ -287,6 +365,8 @@ dub build --build=docs --compiler=dmd --skip-registry=all
 Open `docs/package.html` in a browser. It links to the model, solver,
 result, status and raw API pages. You can also build the pages with
 `--compiler=ldc2`. The examples on those pages run as part of `dub test`.
+The declaration of `Index` reflects the headers selected at build time.
+Add `--force` to regenerate the pages after changing installations.
 
 For advanced features, `import c = highsd.raw;` exposes the installed
 [C API](https://ergo-code.github.io/HiGHS/dev/interfaces/c_api/). Check
@@ -309,7 +389,9 @@ dub test --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --compiler=dmd --skip-registry=all
 dub run --root=tests/consumer --build=release --compiler=dmd --skip-registry=all
 dub run --root=example --compiler=dmd --skip-registry=all
+dub run --root=example/buffers --compiler=dmd --skip-registry=all
 dub run --root=benchmarks/repeated --build=release --compiler=dmd --skip-registry=all
+dub build --build=docs --compiler=dmd --skip-registry=all
 ```
 
 The separate consumer checks every model class using release-active checks.
