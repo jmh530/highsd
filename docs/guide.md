@@ -411,11 +411,11 @@ imports only `Highs_*` functions from `highs.dll`. When updating HiGHS,
 To test ABI rejection on Linux after building the consumer, set
 `LD_LIBRARY_PATH` for that process alone to the opposite-width installation's
 lib directory and run `tests/consumer/build/highsd-consumer --expect-mismatch`.
-The benchmark alternates bound changes, checks all four vectors and measures
-two batches of 1,000 solves per method in opposite orders. It rejects any
-D GC allocation on the caller path using `GC.allocatedInCurrentThread`.
-Timing includes validation, updates, optimization and result checks. Native
-allocation requests are outside this measurement.
+
+The [repeated-solve benchmark](../benchmarks/README.md) compares owned
+snapshots and caller buffers. It checks all four vectors and rejects D GC
+allocations on the caller path. See the [release checklist](0.1.0.md)
+for native sanitizer checks.
 
 ### Test a versioned dependency
 
