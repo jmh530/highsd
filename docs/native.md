@@ -92,6 +92,12 @@ Microsoft stdio library first](https://learn.microsoft.com/en-us/cpp/build/refer
 Let highsd supply both libraries. Adding `highs.lib` separately as a source
 file in a consumer can bring back duplicate definitions (LNK2005).
 
+[HiGHS issue #4051](https://github.com/ERGO-Code/HiGHS/issues/4051)
+shows how to reproduce both the link error and a successful link that
+silently imports `printf` from `highs.dll`.
+[HiGHS PR #4053](https://github.com/ERGO-Code/HiGHS/pull/4053) proposes
+excluding these stdio functions from the DLL exports.
+
 If you need a DLL that exports only the 183 public C functions, the
 optional [CMake hook](../tools/windows-c-api.cmake) restricts the export
 table for this release. Use a separate build directory and prefix and
