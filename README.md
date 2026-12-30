@@ -1,6 +1,7 @@
 # highsd
 
 [![Tests on master](https://github.com/jmh530/highsd/actions/workflows/test.yml/badge.svg?branch=master&event=push)](https://github.com/jmh530/highsd/actions/workflows/test.yml?query=branch%3Amaster)
+[![DUB version](https://img.shields.io/dub/v/highsd.svg)](https://code.dlang.org/packages/highsd)
 
 Solve linear programs, mixed-integer linear programs and continuous convex
 quadratic programs in D with [HiGHS](https://highs.dev/). Describe a model with
@@ -48,40 +49,57 @@ with a constant term of zero.
 
 ## Build and run
 
-You need DUB, a C preprocessor and a D compiler. Use DMD or LDC with
-D frontend 2.112.0 or later. Clone the repository and enter the checkout.
-
-```sh
-git clone https://github.com/jmh530/highsd.git
-cd highsd
-```
-
-Install the **HiGHS 1.16.1 shared library and headers** using the
+Use DUB, a C preprocessor and DMD or LDC with D frontend 2.112.0 or later.
+Install the **HiGHS 1.16.1 shared library and matching headers** separately.
+Set the paths in your current shell using the
 [Windows](docs/native.md#windows-x64-powershell) or
 [Linux](docs/native.md#linux-x86-64) instructions. The wrapper has no
-third-party D dependencies. In the same shell, run the example from the checkout.
-Substitute `ldc2` for `dmd` to use LDC.
-
-```sh
-dub run --root=example --compiler=dmd --skip-registry=all
-```
+third-party D dependencies.
 
 ### Use highsd in your own application
 
-To try the development version in another project, create a
-`first-solve` directory alongside `highsd`. Save the first example as
-`first-solve/source/app.d` and use the following `first-solve/dub.json`.
+To add [highsd](https://code.dlang.org/packages/highsd) to an existing
+DUB project, run this command in the project directory.
+
+```sh
+dub add highsd
+```
+
+To start a new application, save the [first example](#a-first-solve) as
+`first-solve/source/app.d` and create `first-solve/dub.json` with the
+following contents.
 
 ```json
 {
     "name": "first-solve",
-    "dependencies": {"highsd": {"path": "../highsd"}}
+    "dependencies": {"highsd": "~>0.1.0"}
 }
 ```
 
-Run `dub run --skip-registry=all` from `first-solve`. For an existing
-application, merge the `highsd` entry into its dependencies and adjust
-the path relative to its manifest.
+In the `first-solve` directory, use `dub run --compiler=dmd` or
+`dub run --compiler=ldc2`. DUB downloads a 0.1.x release. The program prints
+`5.75 at [0.5, 2.25]`.
+
+### Run the repository example
+
+To try the development version, run the bundled example from a checkout.
+
+```sh
+git clone https://github.com/jmh530/highsd.git
+cd highsd
+dub run --root=example --compiler=dmd --skip-registry=all
+```
+
+To use the checkout in `first-solve`, put the two directories side by side.
+In `first-solve/dub.json`, replace `"~>0.1.0"` with `{"path": "../highsd"}`.
+If you already ran the example with the registry package, DUB can keep using
+the version recorded in `dub.selections.json`. Run these commands from
+`first-solve` to refresh the selection for highsd and try the local code.
+
+```sh
+dub upgrade highsd --skip-registry=all
+dub run --compiler=dmd --skip-registry=all
+```
 
 ## Modify and solve again
 
