@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.1 (2026-12-30)
+
+This release updates the documentation. The D API, solver behavior and
+native library requirements are unchanged.
+
+- The [README](README.md#use-highsd-in-your-own-application) shows how to
+  add highsd to an existing DUB project or run the first example in a new
+  application. It also explains how to switch from the published package
+  to a local checkout.
+- The [installation guide](docs/native.md) separates HiGHS setup from
+  checks that require a highsd checkout. The
+  [Windows linking notes](docs/native.md#windows-import-library) link to
+  the upstream report and proposed fix for unintended C runtime exports.
+
 ## 0.1.0 (2026-12-29)
 
 The first version of highsd provides a D interface to HiGHS 1.16.1 for
