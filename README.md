@@ -84,8 +84,11 @@ following contents.
 ```
 
 In the `first-solve` directory, use `dub run --compiler=dmd` or
-`dub run --compiler=ldc2`. DUB downloads a 0.3.x release. The program prints
-`5.75 at [0.5, 2.25]`.
+`dub run --compiler=ldc2`. The program prints `5.75 at [0.5, 2.25]`.
+If [DUB](https://code.dlang.org/packages/highsd) does not yet list the
+version you need, [run from a checkout](#run-the-repository-example).
+
+### Upgrade highsd with DUB
 
 To upgrade from 0.2.x, change the dependency to `~>0.3.0` and run
 `dub upgrade highsd`. Direct calls to the bound setters still work.

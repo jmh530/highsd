@@ -37,10 +37,15 @@ with an n × n Hessian.
 
 ## Building the constraint matrix
 
-In the [first example](../README.md#a-first-solve), the objective is
-`x + y + 3`. Put the coefficients in `cost: [1, 1]` and the constant in
-`offset: 3`. Use the same variable order for `colLower`, `colUpper` and
-the columns of the constraint matrix.
+Use the same variable order for `cost`, `colLower`, `colUpper` and the
+columns of the constraint matrix. You can store the coefficients by
+column or by row.
+
+### LP constraints in column order (CSC)
+
+The [first linear program](../README.md#a-first-solve) minimizes `x + y + 3`.
+Put the coefficients in `cost: [1, 1]` and the constant in `offset: 3`.
+The matrix has three constraint rows and two variable columns.
 
 | Row | Lower bound | x coefficient | y coefficient | Upper bound |
 | --- | ---: | ---: | ---: | ---: |
@@ -58,6 +63,8 @@ arrays for compressed sparse column storage (CSC).
 | `indices` | `[1, 2, 0, 1, 2]` | The zero-based row of each coefficient. |
 | `values` | `[1, 3, 1, 2, 2]` | The coefficients in column order. |
 
+### The same constraints in row order (CSR)
+
 If you build one constraint at a time, use compressed sparse row storage
 (CSR). Read across each row and skip zeros. The first row contains only y
 (column 1). The next two rows each contain x and y (columns 0 and 1).
@@ -66,6 +73,8 @@ You can replace the `matrix` field in the first example with this line.
 ```d
 matrix: csr([0, 1, 3, 5], [1, 0, 1, 0, 1], [1, 1, 2, 3, 2])
 ```
+
+### Validate the sparse matrix
 
 Supply n + 1 offsets for CSC or m + 1 for CSR. Start at zero and end at
 the length of both `indices` and `values`. Repeat an offset for an empty
@@ -99,6 +108,14 @@ Choose units that keep your coefficients away from these extremes.
 
 ## Integer variables
 
+To build a mixed-integer linear program (MILP), give one `VariableType`
+per column in `integrality`. Use `VariableType.integer` for variables that
+must take integer values and `VariableType.continuous` for the rest.
+Omitting this array or setting every entry to `VariableType.continuous`
+selects a continuous LP.
+
+### Binary choices in a MILP
+
 Choose at most one item. The second item is worth twice as much as the first.
 
 ```d
@@ -119,9 +136,7 @@ Each variable is either 0 or 1 because its type is `VariableType.integer`
 and its bounds are 0 and 1. The single row limits their sum to 1, so the
 best choice is the second item alone, `[0, 1]`.
 
-For a mix of continuous and integer variables, give one `VariableType`
-per column in `integrality`. Omitting this array or setting every entry
-to `VariableType.continuous` selects a continuous linear program.
+### MIP bounds and gaps
 
 For a mixed-integer program (MIP), `mipNodeCount` counts processed search
 nodes. `mipDualBound` bounds the optimum from below for minimization and
@@ -133,12 +148,17 @@ The wrapper never reports dual vectors for a MIP.
 
 ## Quadratic objective
 
-Minimize `x² + xy + y² − 4x − 5y` over nonnegative x and y. HiGHS uses
-the convention `0.5 x'Qx + cost' x + offset`. The factor of one half
-means that each squared term needs a 2 on the diagonal of Q. The two
-symmetric off-diagonal entries together produce the single term xy.
-Store the lower triangle of Q in CSC format even when the constraints
-use CSR. The first column contains 2 and 1, and the second contains just 2.
+HiGHS uses the convention `0.5 x'Qx + cost' x + offset`. Store the lower
+triangle of the symmetric Hessian Q in CSC format even when the constraints
+use CSR.
+
+### QP example with a cross term
+
+Minimize `x² + xy + y² − 4x − 5y` over nonnegative x and y. The factor
+of one half means that each squared term needs a 2 on the diagonal of Q.
+The two symmetric off-diagonal entries together produce the single term xy.
+Store the coefficient 1 just once, below the diagonal. The first column
+contains 2 and 1, and the second contains just 2.
 
 ```d
 import highsd;
@@ -312,8 +332,11 @@ void main() @safe
 }
 ```
 
-`changeRowBounds` takes the same arguments as `changeColBounds`.
-Supply equal-length lower and upper slices. An empty batch succeeds on a
+### Batch validation
+
+As in the [cost and bound example](#update-several-costs-or-bounds),
+supply equal-length lower and upper slices for `changeColBounds`.
+`changeRowBounds` takes the same arguments. An empty batch succeeds on a
 loaded model if its start is between zero and the row or column count,
 inclusive, or its index slice is also empty.
 
@@ -442,11 +465,17 @@ handle an invalid setting without an exception.
 | `IntOption.mipNodeLimit` | Nonnegative limit on MIP nodes | `Index.max` |
 | `IntOption.mipImprovingSolutionLimit` | Number of improving MIP solutions, at least one | `Index.max` |
 
-**Time limits are cumulative.** In
+### Time limits across solves
+
+Use `solver.setOption(DoubleOption.timeLimit, 10.0)` for a ten-second
+budget. In
 [HiGHS 1.16.1](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/interfaces/highs_c_api.h),
-successive calls on one solver share the time budget. For a fresh budget on each run, create
-a new solver or use the raw API's `Highs_zeroAllClocks` on a handle you
-manage yourself.
+successive solves on the same solver share this budget. If a solve stops
+at the limit, [check `hasPrimal`](#what-did-highs-find) for a feasible
+point. For a fresh budget on each run, create a new solver or use the
+raw API's `Highs_zeroAllClocks` on a handle you manage yourself.
+
+### Presolve
 
 Presolve simplifies the model before optimization. Use `setPresolve` or
 `trySetPresolve` with `"choose"` (the default), `"on"` or `"off"`.
