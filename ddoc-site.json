@@ -1,0 +1,29 @@
+{
+    "name": "highsd",
+    "repository": "https://github.com/jmh530/highsd",
+    "branch": "master",
+    "home": {
+        "path": "README.md",
+        "title": "Overview",
+        "intro": "site/intro.html",
+        "startAt": "a-first-solve"
+    },
+    "guides": [
+        { "path": "docs/native.md", "title": "Install HiGHS", "icon": "terminal" },
+        { "path": "docs/guide.md", "title": "Models and solutions", "icon": "layers" },
+        { "path": "benchmarks/README.md", "title": "Benchmarks", "slug": "benchmarks", "icon": "wave" }
+    ],
+    "api": [
+        { "path": "source/highsd/package.d" },
+        { "path": "source/highsd/model.d" },
+        { "path": "source/highsd/solver.d" },
+        { "path": "source/highsd/result.d" },
+        { "path": "source/highsd/status.d" },
+        { "path": "source/highsd/raw.d", "overview": true }
+    ],
+    "project": [
+        { "path": "CHANGELOG.md", "title": "Changelog", "icon": "history" },
+        { "path": "docs/0.3.0.md", "title": "Release checklist", "slug": "release", "icon": "branch" },
+        { "path": "site/README.md", "title": "Build the docs", "slug": "preview", "icon": "terminal" }
+    ]
+}

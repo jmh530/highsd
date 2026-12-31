@@ -12,10 +12,14 @@ and imports the installed HiGHS C header directly through ImportC.
 [Results and errors](#check-the-outcome) · [Model and solver guide](docs/guide.md) ·
 [API reference](docs/guide.md#api-reference) · [Changelog](CHANGELOG.md)
 
+To search the guides and API together, [build the documentation site](site/README.md).
+
 ## A first solve
 
 Minimize `x + y + 3` subject to `y ≤ 7`, `5 ≤ x + 2y ≤ 15`,
 `3x + 2y ≥ 6`, `0 ≤ x ≤ 4` and `y ≥ 1`.
+If you are starting from scratch, [install HiGHS and set up DUB](#build-and-run)
+before running the example.
 
 ```d
 import highsd;
@@ -41,9 +45,11 @@ The [example](example/source/app.d) prints `5.75 at [0.5, 2.25]`.
 The minimum includes the constant 3. At that point the three row sums
 are `[2.25, 5, 6]`, available in `result.rowValue`.
 
-Each variable is a column. Each constraint is a row. The call to `csc`
-groups the coefficients by variable, with the two entries for x followed
-by the three for y. To group coefficients by constraint, use `csr`.
+Each variable is a column. Each constraint is a row. Read the offsets
+`[0, 2, 5]` as two slices of the index and coefficient arrays. Entries
+`0 .. 2` put x in rows 1 and 2 with coefficients 1 and 3. Entries
+`2 .. 5` put y in all three rows with coefficients 1, 2 and 2.
+This column layout is called `csc`. To group entries by row, use `csr`.
 The guide [shows both layouts](docs/guide.md#building-the-constraint-matrix).
 If you omit `sense` and `offset`, the model minimizes the objective
 with a constant term of zero.
@@ -78,8 +84,11 @@ following contents.
 ```
 
 In the `first-solve` directory, use `dub run --compiler=dmd` or
-`dub run --compiler=ldc2`. DUB downloads a 0.3.x release. The program prints
-`5.75 at [0.5, 2.25]`.
+`dub run --compiler=ldc2`. The program prints `5.75 at [0.5, 2.25]`.
+If [DUB](https://code.dlang.org/packages/highsd) does not yet list the
+version you need, [run from a checkout](#run-the-repository-example).
+
+### Upgrade highsd with DUB
 
 To upgrade from 0.2.x, change the dependency to `~>0.3.0` and run
 `dub upgrade highsd`. Direct calls to the bound setters still work.
@@ -166,10 +175,19 @@ else
 }
 ```
 
-`attempt.status.ok` means the call completed, possibly with a warning.
-HiGHS may have proved the model infeasible or reached a limit with a
-feasible point. Check `hasPrimal` before using that point and
-`modelStatus == ModelStatus.optimal` before calling it optimal.
+Three checks answer different questions.
+
+1. **Did the call succeed?** `attempt.status.ok` is true even with a warning.
+   On failure, inspect `attempt.status.code` and `attempt.status.detail` and stop there.
+2. **What did HiGHS conclude?** Read `answer.modelStatus`. Proving the
+   model infeasible is a valid outcome. Only `ModelStatus.optimal`
+   establishes optimality within the solver tolerances.
+3. **Is there a point I can use?** Check `answer.hasPrimal` before reading
+   `objective` or `colValue`. A time limit can leave a feasible solution
+   even when HiGHS has yet to prove it optimal.
+
+See the [outcome table](docs/guide.md#what-did-highs-find) for other
+stopping conditions and the rules for dual values.
 
 ## Working with HiGHS
 

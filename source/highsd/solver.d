@@ -6,6 +6,13 @@
 /// returns a fresh snapshot. Use $(LINK2 #Solver.solveInto, solveInto)
 /// to write selected vectors into your own arrays.
 ///
+/// Between solves, use $(LINK2 #Solver.changeColCosts, changeColCosts),
+/// $(LINK2 #Solver.changeColBounds, changeColBounds) or
+/// $(LINK2 #Solver.changeRowBounds, changeRowBounds) to update a range or
+/// a selection of variables or constraints. Indices start at zero.
+/// To edit one entry in the constraint matrix, use
+/// $(LINK2 #Solver.changeCoefficient, changeCoefficient).
+///
 /// The `try` forms report errors through $(LINK2 status.html#Status, Status)
 /// or $(LINK2 status.html#Checked, Checked!T). The other forms raise
 /// `HighsException` for the same failures.
@@ -511,6 +518,8 @@ struct Solver
     }
 
     /// Replace linear costs for consecutive columns starting at `first`.
+    /// Supply one finite cost per column. Column indices start at zero.
+    ///
     /// Throws: `HighsException` if `tryChangeColCosts` fails.
     void changeColCosts(size_t first, scope const(double)[] costs) @safe
     {
@@ -530,6 +539,9 @@ struct Solver
     }
 
     /// Replace linear costs for selected columns.
+    /// List the zero-based indices in strictly increasing order and
+    /// supply one finite cost for each index.
+    ///
     /// Throws: `HighsException` if `tryChangeColCosts` fails.
     void changeColCosts(scope const(Index)[] columns, scope const(double)[] costs) @safe
     {
@@ -550,6 +562,8 @@ struct Solver
     }
 
     /// Replace both bounds for consecutive columns starting at `first`.
+    /// The lower and upper slices must have the same length. Columns start at zero.
+    ///
     /// Throws: `HighsException` if `tryChangeColBounds` fails.
     void changeColBounds(size_t first,
         scope const(double)[] lower, scope const(double)[] upper) @safe
@@ -571,6 +585,9 @@ struct Solver
     }
 
     /// Replace both bounds for selected columns.
+    /// List the zero-based indices in strictly increasing order and
+    /// supply one lower and one upper bound for each index.
+    ///
     /// Throws: `HighsException` if `tryChangeColBounds` fails.
     void changeColBounds(scope const(Index)[] columns,
         scope const(double)[] lower, scope const(double)[] upper) @safe
@@ -592,6 +609,8 @@ struct Solver
     }
 
     /// Replace both bounds for consecutive rows starting at `first`.
+    /// The lower and upper slices must have the same length. Rows start at zero.
+    ///
     /// Throws: `HighsException` if `tryChangeRowBounds` fails.
     void changeRowBounds(size_t first,
         scope const(double)[] lower, scope const(double)[] upper) @safe
@@ -613,6 +632,9 @@ struct Solver
     }
 
     /// Replace both bounds for selected rows.
+    /// List the zero-based indices in strictly increasing order and
+    /// supply one lower and one upper bound for each index.
+    ///
     /// Throws: `HighsException` if `tryChangeRowBounds` fails.
     void changeRowBounds(scope const(Index)[] rows,
         scope const(double)[] lower, scope const(double)[] upper) @safe

@@ -1,0 +1,74 @@
+<style>
+  .lp-intro { display:grid; grid-template-columns:1.25fr 1fr; align-items:center; gap:5% }
+  .lp-intro h1 { font-size:clamp(36px,4.6vw,58px); letter-spacing:-.04em; margin:0 }
+  .lp-intro h1 span { color:var(--accent) }
+  .lp-intro p { font-size:18px; max-width:44ch; margin:18px 0 26px }
+  .lp-intro .lp-note { font-size:15px; color:var(--muted); margin:24px 0 0 }
+  .lp-links { display:flex; flex-wrap:wrap; align-items:center; gap:12px 22px; font-weight:600 }
+  .lp-links a:first-child { background:var(--accent); color:var(--bg); padding:10px 18px; border-radius:8px; text-decoration:none }
+  .lp-links a:first-child:hover { text-decoration:underline }
+  .lp-plot { margin:0; padding:16px; background:var(--soft); border:1px solid var(--line); border-radius:14px; text-align:center }
+  .lp-plot label { cursor:pointer; font-weight:600; color:var(--ink) }
+  .lp-plot input { width:17px; height:17px; vertical-align:middle; accent-color:var(--accent); cursor:pointer }
+  .lp-plot svg { width:100%; max-width:350px; display:block; margin:6px auto; font:16px var(--mono); fill:var(--muted) }
+  .lp-plot polygon { fill:var(--accent); fill-opacity:.14; stroke:var(--accent); stroke-width:2 }
+  .lp-plot .level { stroke:var(--ink); stroke-dasharray:6 4; stroke-width:1.6 }
+  .lp-plot circle { fill:var(--accent); stroke:var(--bg); stroke-width:2 }
+  .lp-plot output { color:var(--accent); font-weight:650 }
+  .lp-plot .revised, .lp-plot input:checked ~ * .original { display:none }
+  .lp-plot input:checked ~ * .revised { display:inline }
+  @media (max-width:760px) {
+    .lp-intro { grid-template-columns:1fr; gap:28px }
+    .lp-plot { width:100%; max-width:430px; justify-self:center }
+  }
+</style>
+<section class="lp-intro">
+  <div>
+    <h1>Optimization <span>in D</span></h1>
+    <p>Use D arrays to solve linear, mixed-integer linear and continuous
+      convex quadratic programs with HiGHS. Change the bounds or costs
+      and solve again on the same model.</p>
+    <nav class="lp-links" aria-label="Getting started">
+      <a href="#build-and-run">Get started</a>
+      <a href="#a-first-solve">First solve</a>
+      <a href="highsd.html">API reference</a>
+    </nav>
+    <p class="lp-note">The shaded area shows the feasible points in the
+      first example. Limit y to 2 to see the minimum move, then
+      <a href="#modify-and-solve-again">make the same change in D</a>.</p>
+  </div>
+  <figure class="lp-plot">
+    <input type="checkbox" id="limit-y">
+    <label for="limit-y">Limit y to 2</label>
+    <!-- Map (x, y) to (48 + 72x, 265 - 32y) for both README examples. -->
+    <svg viewBox="0 0 390 300" role="img" aria-label="The shaded area contains all feasible points. The dot marks the minimum of x + y + 3 on the dashed line.">
+      <path stroke="var(--line)" fill="none" d="M120 41V265 M192 41V265 M264 41V265 M336 41V265
+        M48 41H336 M48 73H336 M48 105H336 M48 137H336 M48 169H336 M48 201H336 M48 233H336"/>
+      <path stroke="var(--muted)" fill="none" d="M48 25V265H356"/>
+      <g text-anchor="middle">
+        <text x="48" y="17">y</text>
+        <text x="27" y="47">7</text><text x="27" y="111">5</text>
+        <text x="27" y="175">3</text><text x="27" y="207">2</text><text x="27" y="239">1</text>
+        <text x="48" y="288">0</text><text x="120" y="288">1</text>
+        <text x="192" y="288">2</text><text x="264" y="288">3</text>
+        <text x="336" y="288">4</text><text x="370" y="270">x</text>
+      </g>
+      <g class="original">
+        <polygon points="48,169 48,41 120,41 336,89 336,233 264,233 84,193"/>
+        <path class="level" d="M48 177L246 265"/>
+        <circle cx="84" cy="193" r="7"/>
+      </g>
+      <g class="revised">
+        <polygon points="120,201 336,201 336,233 264,233"/>
+        <path class="level" d="M48 169L264 265"/>
+        <circle cx="120" cy="201" r="7"/>
+      </g>
+    </svg>
+    <figcaption>Minimum of x + y + 3<br>
+      <output for="limit-y">
+        <span class="original">5.75 at (0.5, 2.25)</span>
+        <span class="revised">6 at (1, 2)</span>
+      </output>
+    </figcaption>
+  </figure>
+</section>
