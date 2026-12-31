@@ -43,6 +43,6 @@ def check(compiler, version):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", help="D compiler executable, e.g. dmd or ldc2")
-    parser.add_argument("version", help="Candidate version, e.g. 0.1.0")
+    parser.add_argument("version", help="Exact candidate version without the leading v")
     args = parser.parse_args()
     check(args.compiler, args.version)

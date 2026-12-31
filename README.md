@@ -43,9 +43,8 @@ are `[2.25, 5, 6]`, available in `result.rowValue`.
 
 Each variable is a column. Each constraint is a row. The call to `csc`
 groups the coefficients by variable, with the two entries for x followed
-by the three for y. The development version also accepts coefficients
-grouped by constraint with `csr`. The guide
-[shows both layouts](docs/guide.md#building-the-constraint-matrix).
+by the three for y. To group coefficients by constraint, use `csr`.
+The guide [shows both layouts](docs/guide.md#building-the-constraint-matrix).
 If you omit `sense` and `offset`, the model minimizes the objective
 with a constant term of zero.
 
@@ -74,13 +73,18 @@ following contents.
 ```json
 {
     "name": "first-solve",
-    "dependencies": {"highsd": "~>0.1.0"}
+    "dependencies": {"highsd": "~>0.2.0"}
 }
 ```
 
 In the `first-solve` directory, use `dub run --compiler=dmd` or
-`dub run --compiler=ldc2`. DUB downloads a 0.1.x release. The program prints
+`dub run --compiler=ldc2`. DUB downloads a 0.2.x release. The program prints
 `5.75 at [0.5, 2.25]`.
+
+If you use `~>0.1.0`, change the dependency to `~>0.2.0` and run
+`dub upgrade highsd`. Existing `csc` calls still work. If your code reads
+sparse arrays directly, review the [layout check](docs/guide.md#building-the-constraint-matrix)
+before accepting CSR input.
 
 ### Run the repository example
 
@@ -93,7 +97,7 @@ dub run --root=example --compiler=dmd --skip-registry=all
 ```
 
 To use the checkout in `first-solve`, put the two directories side by side.
-In `first-solve/dub.json`, replace `"~>0.1.0"` with `{"path": "../highsd"}`.
+In `first-solve/dub.json`, replace `"~>0.2.0"` with `{"path": "../highsd"}`.
 If you already ran the example with the registry package, DUB can keep using
 the version recorded in `dub.selections.json`. Run these commands from
 `first-solve` to refresh the selection for highsd and try the local code.
@@ -195,7 +199,7 @@ works with DMD and LDC. DUB links the Microsoft stdio library before HiGHS.
 macOS, GDC, static linking and other HiGHS releases are unverified. There
 is no mixed-integer QP support. See [development checks](docs/guide.md#verification),
 [repeated-solve benchmark](benchmarks/README.md) and the
-[0.1.0 release checklist](docs/0.1.0.md).
+[0.2.0 release checklist](docs/0.2.0.md).
 
 ## License
 

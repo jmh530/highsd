@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-30)
+
+You can now build a constraint matrix one row at a time. Both sparse
+layouts use the same solver API and return results in the same order.
+The native library requirements are unchanged.
 
 - Supply constraints by row with `csr` or by column with `csc` for LP,
   MILP and continuous convex QP models. Hessians still require
