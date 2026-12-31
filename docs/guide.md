@@ -172,9 +172,15 @@ reusable `Solver`.
 | Change variable bounds | `s.tryChangeColBounds(j, lo, hi)` | `s.changeColBounds(j, lo, hi)` |
 | Change constraint bounds | `s.tryChangeRowBounds(i, lo, hi)` | `s.changeRowBounds(i, lo, hi)` |
 | Change a linear cost | `s.tryChangeColCost(j, cost)` | `s.changeColCost(j, cost)` |
+| Change several linear costs | `s.tryChangeColCosts(cols, costs)` | `s.changeColCosts(cols, costs)` |
+| Edit a constraint coefficient | `s.tryChangeCoefficient(i, j, a)` | `s.changeCoefficient(i, j, a)` |
+| Replace the objective constant | `s.tryChangeObjectiveOffset(offset)` | `s.changeObjectiveOffset(offset)` |
 | Change direction | `s.tryChangeSense(sense)` | `s.changeSense(sense)` |
 | Set an option | `s.trySetOption(option, value)` | `s.setOption(option, value)` |
 | Control presolve | `s.trySetPresolve("off")` | `s.setPresolve("off")` |
+
+See [batch updates](#update-several-costs-or-bounds) for the range and
+index arguments accepted by the cost and bound methods.
 
 ### Did the call succeed?
 
@@ -252,7 +258,8 @@ A model borrows its arrays. Keep them alive and unchanged while the model
 is in use. HiGHS [copies the data during loading](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/lp_data/Highs.cpp).
 Once `load` returns, changing your arrays has no effect on the loaded
 model. Use the solver's change methods to update it. Row and column
-indices start at zero.
+indices start at zero. Batch changes, `changeCoefficient` and
+`changeObjectiveOffset` require the development checkout after 0.2.0.
 
 - `changeColBounds` and `changeRowBounds` replace both endpoints. To
   change only one, pass the other endpoint again.
@@ -455,6 +462,7 @@ dub run --root=tests/consumer --build=release --compiler=dmd --skip-registry=all
 dub run --root=example --compiler=dmd --skip-registry=all
 dub run --root=example/buffers --compiler=dmd --skip-registry=all
 dub run --root=benchmarks/repeated --build=release --compiler=dmd --skip-registry=all
+dub run --root=benchmarks/updates --build=release --compiler=dmd --skip-registry=all
 dub build --build=docs --compiler=dmd --skip-registry=all
 ```
 
@@ -480,8 +488,9 @@ lib directory and run `tests/consumer/build/highsd-consumer --expect-mismatch`.
 
 The [repeated-solve benchmark](../benchmarks/README.md) compares owned
 snapshots and caller buffers. It checks all four vectors and rejects D GC
-allocations on the caller path. See the [release checklist](0.2.0.md)
-for native sanitizer checks.
+allocations on the caller path. The [update benchmark](../benchmarks/README.md#updating-a-loaded-model)
+compares single edits, batch edits and model replacement. See the
+[release checklist](0.2.0.md) for native sanitizer checks.
 
 ### Test a versioned dependency
 
