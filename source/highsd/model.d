@@ -48,7 +48,10 @@ struct SparseMatrix
     MatrixFormat format = MatrixFormat.csc;
 }
 
-/// Original name for `SparseMatrix`. The three-argument constructor still gives CSC.
+/// Compatibility alias for `SparseMatrix`. Calling `Csc(starts, indices, values)`
+/// still creates a CSC view, but a `Csc` parameter accepts either layout.
+/// Check `matrix.format == MatrixFormat.csc` before treating the offsets as
+/// column starts.
 alias Csc = SparseMatrix;
 
 /// Describe a matrix by column without copying or validating its arrays.

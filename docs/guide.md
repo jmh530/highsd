@@ -68,11 +68,16 @@ the length of both `indices` and `values`. Repeat an offset for an empty
 column (CSC) or row (CSR). Within each group, indices must be strictly
 increasing. Sort entries and combine duplicates before loading.
 
-Both helpers return a `SparseMatrix` that borrows the arrays. Its `format`
-field tells HiGHS how to read them. The original `Csc(starts, indices, values)`
-still defaults to `MatrixFormat.csc`. highsd passes either layout directly
-to HiGHS, which copies the data and may allocate storage to reorder it.
-Variable and constraint order in the results stays the same.
+Both helpers return a `SparseMatrix` that borrows the arrays. highsd passes
+either layout directly to HiGHS, which copies the data and may allocate
+storage to reorder it. Both layouts give results in the same variable and
+constraint order.
+
+**Upgrading from 0.1.x.** The original `Csc(starts, indices, values)` still
+creates a CSC view. Since `Csc` is now an alias for `SparseMatrix`, a function
+with a `Csc` parameter can also receive a CSR view. If your function reads
+the matrix by column, check `matrix.format == MatrixFormat.csc` first.
+Changing `format` alone does not rearrange the entries.
 
 Use `-double.infinity` for a missing lower bound and `double.infinity`
 for a missing upper bound.
@@ -412,13 +417,15 @@ dub run --root=benchmarks/repeated --build=release --compiler=dmd --skip-registr
 dub build --build=docs --compiler=dmd --skip-registry=all
 ```
 
-The [numerical tests](../tests/numerical/source/app.d) run each model with
-both CSC and CSR constraints. They check sparse LP optima and duals with
-and without row scaling, constrained convex QPs and binary knapsacks
-with independently enumerated optima. They also cycle
-through 500 solver lifetimes, moving each solver and checking the solution
-buffers before and after an infeasible solve. These checks run in release
-mode, as do the checks in the separate [consumer](../tests/consumer/source/app.d).
+The [numerical tests](../tests/numerical/source/app.d) use both CSC and CSR
+for sparse LPs, constrained convex QPs and binary knapsacks. They check LP
+optima and duals with and without row scaling and compare knapsack results
+with independently enumerated optima.
+
+A separate check uses a CSC model for 500 solver lifetimes. It moves each
+solver and checks the solution buffers before and after an infeasible solve.
+All these checks run in release mode, as do the checks in the separate
+[consumer](../tests/consumer/source/app.d).
 
 On Windows, test with the standard upstream DLL, which also exports
 `printf`. Run `./tests/consumer/check-imports.ps1` in Developer PowerShell
