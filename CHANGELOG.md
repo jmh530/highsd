@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-31)
+
+Reuse a loaded model when costs, bounds, constraint coefficients or
+the objective offset change. The native library requirements are unchanged.
 
 - [Update several linear costs or bounds](docs/guide.md#update-several-costs-or-bounds)
   in one call using a starting index or a strictly increasing slice of

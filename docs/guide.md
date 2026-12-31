@@ -258,8 +258,7 @@ A model borrows its arrays. Keep them alive and unchanged while the model
 is in use. HiGHS [copies the data during loading](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/lp_data/Highs.cpp).
 Once `load` returns, changing your arrays has no effect on the loaded
 model. Use the solver's change methods to update it. Row and column
-indices start at zero. Batch changes, `changeCoefficient` and
-`changeObjectiveOffset` require the development checkout after 0.2.0.
+indices start at zero.
 
 - `changeColBounds` and `changeRowBounds` replace both endpoints. To
   change only one, pass the other endpoint again.
@@ -514,7 +513,7 @@ The [repeated-solve benchmark](../benchmarks/README.md) compares owned
 snapshots and caller buffers. It checks all four vectors and rejects D GC
 allocations on the caller path. The [update benchmark](../benchmarks/README.md#updating-a-loaded-model)
 compares single edits, batch edits and model replacement. See the
-[release checklist](0.2.0.md) for native sanitizer checks.
+[release checklist](0.3.0.md) for native sanitizer checks.
 
 ### Test a versioned dependency
 
@@ -524,8 +523,8 @@ the repository root after [native setup](native.md). Use Python 3.8 or
 later. On Windows you can substitute `py -3` for `python3`.
 
 ```sh
-python3 tests/versioned.py dmd 0.2.0
-python3 tests/versioned.py ldc2 0.2.0
+python3 tests/versioned.py dmd 0.3.0
+python3 tests/versioned.py ldc2 0.3.0
 ```
 
 The [script](../tests/versioned.py) creates a temporary application and
