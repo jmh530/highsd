@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.1 (2026-12-31)
+
+The [README](README.md) and DUB homepage now link to the
+[documentation website](https://jmh530.github.io/highsd/). The D API,
+solver behavior and native library requirements are unchanged.
+
+- Search the guides and [API reference](https://jmh530.github.io/highsd/highsd.html)
+  together. On the home page, try **Limit y to 2** to see how the feasible
+  region and minimum change in the first example.
+- The [model guide](docs/guide.md) explains how to lay out sparse
+  constraints, interpret solve outcomes and reuse solution buffers.
+  The batch setter documentation spells out the index ordering and
+  array lengths each overload requires.
+- [Build a local preview](site/README.md) to read the documentation for
+  a specific checkout.
+
 ## 0.3.0 (2026-12-31)
 
 Reuse a loaded model when costs, bounds, constraint coefficients or
