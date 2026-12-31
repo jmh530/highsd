@@ -12,6 +12,8 @@ and imports the installed HiGHS C header directly through ImportC.
 [Results and errors](#check-the-outcome) · [Model and solver guide](docs/guide.md) ·
 [API reference](docs/guide.md#api-reference) · [Changelog](CHANGELOG.md)
 
+To search the guides and API together, [build the documentation site](site/README.md).
+
 ## A first solve
 
 Minimize `x + y + 3` subject to `y ≤ 7`, `5 ≤ x + 2y ≤ 15`,

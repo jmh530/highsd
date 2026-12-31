@@ -460,7 +460,9 @@ Start with [highsd](../source/highsd/package.d) for a one-shot solve.
 model. Use [highsd.result](../source/highsd/result.d) to interpret the
 solution and [highsd.status](../source/highsd/status.d) for API errors.
 
-After [native setup](native.md), run this command from the highsd checkout.
+You can [build the searchable site](../site/README.md) or generate just
+the API pages offline. For the latter, complete [native setup](native.md)
+and run this command from the highsd checkout.
 
 ```sh
 dub build --build=docs --compiler=dmd --skip-registry=all

@@ -1,0 +1,74 @@
+name: Documentation
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the site from master to GitHub Pages
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: documentation-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build documentation
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dlang-community/setup-dlang@5d239e99bc553874d9362e7e6aeeac9454b6789f # v2
+        with:
+          compiler: dmd-2.114.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ERGO-Code/HiGHS
+          ref: ae2dc9ee986af5687dc9c0bf2759f3d5e8b558da # v1.16.1
+          path: build/highs-src
+          persist-credentials: false
+      - name: Generate HConfig.h for the documentation build
+        run: |
+          cmake -S build/highs-src -B build/highs-config \
+            -DHIGHSINT64=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+            -DBUILD_SHARED_EXTRAS_LIB=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
+            -DBUILD_CXX_EXE=OFF -DHIPO=OFF -DZLIB=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
+          test -s build/highs-config/HConfig.h
+      - name: Build and check the documentation site
+        run: |
+          dmd=$(command -v "$DC")
+          headers="$PWD/build/highs-src/highs"
+          export C_INCLUDE_PATH="$headers:$PWD/build/highs-config"
+          dub run ddoc-site@0.3.0 --compiler="$dmd" -- build --output build/site \
+            --compiler "$dmd" --import "$headers/interfaces"
+          for page in index native guide benchmarks highsd highsd.{model,solver,result,status,raw} changelog release preview; do
+            test -s "build/site/$page.html"
+          done
+          test -s build/site/index.js
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: inputs.publish && github.ref == 'refs/heads/master' && github.repository == 'jmh530/highsd'
+        with:
+          path: build/site
+
+  deploy:
+    name: Deploy documentation
+    needs: build
+    if: inputs.publish && github.ref == 'refs/heads/master' && github.repository == 'jmh530/highsd'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
