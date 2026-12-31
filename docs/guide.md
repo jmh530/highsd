@@ -260,8 +260,15 @@ indices start at zero.
   Neither method changes the quadratic terms.
 - `changeSense` switches a linear or mixed-integer model between
   minimization and maximization.
-- Call `load` again to change the matrix, Hessian, offset or variable types.
-  You can also replace the entire model with one of a different size or kind.
+- `changeObjectiveOffset` replaces the constant term in the objective.
+  For example, if the old offset is 3, `changeObjectiveOffset(5)` raises
+  the objective by 2 at every feasible point.
+- `changeCoefficient(row, col, value)` inserts or replaces one constraint
+  coefficient. Use zero to remove it. HiGHS can treat a tiny value as
+  zero. Use `tryChangeCoefficient` to check for a warning.
+- Call `load` again to change the dimensions, Hessian or variable types.
+  Inserting or removing many entries can involve repeated shifts of the
+  sparse arrays. Consider loading a revised matrix in one call instead.
 
 If validation rejects a replacement, the previous model remains usable.
 If the native load itself fails, load a model successfully before solving again.

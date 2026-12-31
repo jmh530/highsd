@@ -99,6 +99,39 @@ private void checkBatchEdits() @safe
     auto revised = solver.solve();
     enforce(revised.hasPrimal && !revised.hasDual && revised.objective == 6 &&
         revised.colValue == [0, 1, 1], "Binary batch update");
+    solver.changeCoefficient(1, 2, 2);
+    solver.changeObjectiveOffset(3);
+    auto finalMip = solver.solve();
+    enforce(finalMip.hasPrimal && finalMip.objective == 7 && finalMip.mipDualBound == 7 &&
+        finalMip.colValue == [0, 0, 1], "Revised MIP objective or bound");
+}
+
+private void checkQuadraticEdits() @safe
+{
+    auto solver = Solver.create();
+    auto lp = LinearProgram([-1, -1], [0, 0], [4, 4], [0], [4],
+        csc([0, 1, 1], [0], [1]), offset: -2);
+    solver.load(QuadraticProgram(lp, csc([0, 1, 2], [0, 1], [2, 2])));
+    auto original = solver.solve();
+    enforce(original.hasPrimal && abs(original.objective + 2.5) < 1e-6, "Initial QP");
+    solver.changeColCosts(0, [-4, -6]);
+    solver.changeRowBounds([0], [0], [2]);
+    solver.changeCoefficient(0, 1, 2);
+    solver.changeObjectiveOffset(5);
+    foreach (status; [
+        solver.tryChangeCoefficient(size_t.max, 0, 1),
+        solver.tryChangeCoefficient(0, 2, 1),
+        solver.tryChangeCoefficient(0, 0, double.nan),
+        solver.tryChangeCoefficient(0, 1, -double.infinity),
+        solver.tryChangeObjectiveOffset(double.infinity),
+        solver.tryChangeObjectiveOffset(double.nan)])
+        enforce(status.code == Code.invalidArgument, "Invalid model edit accepted");
+    // Project (2, 3) onto x + 2y = 2.
+    double[2] point;
+    auto result = solver.solveInto(SolveBuffers(point[]));
+    enforce(result.modelStatus == ModelStatus.optimal && result.hasPrimal &&
+        abs(result.objective + 0.8) < 1e-6 &&
+        abs(point[0] - 0.8) < 1e-6 && abs(point[1] - 0.6) < 1e-6, "Revised QP");
 }
 
 private void checkReuse() @safe
@@ -182,6 +215,7 @@ void main(string[] args)
     checkLp();
     checkSparseFormats();
     checkBatchEdits();
+    checkQuadraticEdits();
     checkReuse();
     checkLimit();
     static assert(is(Index == c.HighsInt));

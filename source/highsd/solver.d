@@ -80,7 +80,7 @@ enum IntOption
 /// Keep each solver on one thread and never move or close it during a call.
 /// Options survive a model replacement. Changes to a loaded model take
 /// effect on the next solve. Bound changes replace both endpoints.
-/// Load a new model to change the matrix, variable types or objective offset.
+/// Load a new model to change its dimensions, variable types or Hessian.
 ///
 /// Batch edits accept a zero-based starting position or strictly increasing
 /// indices. Supply aligned arrays of equal length and keep them unchanged
@@ -634,6 +634,50 @@ struct Solver
         assert(result.hasPrimal && result.colValue == [1, 5, 3]);
     }
 
+    /// Set one constraint coefficient at a zero-based row and column.
+    /// Supply a finite value. Zero removes the entry. HiGHS can treat a tiny
+    /// value as zero and return a warning. A nonzero edit requires room for
+    /// one more stored entry, since the coefficient may be new.
+    Status tryChangeCoefficient(size_t row, size_t col, double value) @trusted @nogc
+    {
+        import std.math : isFinite;
+        auto status = ready();
+        if (!status.ok) return status;
+        if (row >= state.rows || col >= state.cols || !isFinite(value))
+            return invalid("Invalid matrix position or coefficient");
+        if (value != 0 && !canAddEntry(native!(c.Highs_getNumNz)(state.handle)))
+            return invalid("No room for another matrix entry");
+        return nativeStatus(native!(c.Highs_changeCoeff)(state.handle,
+            cast(Index) row, cast(Index) col, value), "Highs_changeCoeff");
+    }
+
+    /// Insert, replace or remove one constraint coefficient. To detect
+    /// rounding to zero, inspect the status from `tryChangeCoefficient`.
+    /// Throws: `HighsException` if `tryChangeCoefficient` fails.
+    void changeCoefficient(size_t row, size_t col, double value) @safe
+    {
+        tryChangeCoefficient(row, col, value).orThrow();
+    }
+
+    /// Replace the objective's constant term with a finite value.
+    /// This sets the offset itself, regardless of the previous offset.
+    Status tryChangeObjectiveOffset(double offset) @trusted @nogc
+    {
+        import std.math : isFinite;
+        auto status = ready();
+        if (!status.ok) return status;
+        if (!isFinite(offset)) return invalid("Nonfinite objective offset");
+        return nativeStatus(native!(c.Highs_changeObjectiveOffset)(state.handle, offset),
+            "Highs_changeObjectiveOffset");
+    }
+
+    /// Set the constant term in the objective.
+    /// Throws: `HighsException` if `tryChangeObjectiveOffset` fails.
+    void changeObjectiveOffset(double offset) @safe
+    {
+        tryChangeObjectiveOffset(offset).orThrow();
+    }
+
     /// Switch a loaded linear or mixed-integer model between minimization and
     /// maximization. A quadratic model accepts only `Sense.minimize`.
     Status tryChangeSense(Sense sense) @trusted @nogc
@@ -1065,6 +1109,34 @@ version (unittest)
     auto result = owner.value.trySolveInto(SolveBuffers(x[]));
     assert(result.status.ok && result.value.hasPrimal);
     assert(x[0] == 3 && x[1] == 3 && x[2] == 4 && result.value.objective == -24);
+}
+
+@safe unittest
+{
+    auto solver = Solver.create();
+    assert(solver.tryChangeCoefficient(0, 0, 1).code == Code.invalidState);
+    solver.load(LinearProgram([1, 3], [0, 0], [4, 5], [6], [double.infinity],
+        csr([0, 1], [1], [1]), offset: 3));
+    solver.changeCoefficient(0, 0, 2);
+    auto original = solver.solve();
+    assert(original.hasPrimal && original.objective == 6 && original.colValue == [3, 0]);
+    solver.changeCoefficient(0, 0, 1);
+    solver.changeObjectiveOffset(-1);
+    auto revised = solver.solve();
+    assert(revised.hasPrimal && revised.objective == 9 && revised.colValue == [4, 2]);
+    solver.changeObjectiveOffset(4);
+    assert(solver.solve().objective == 14);
+    solver.changeCoefficient(0, 0, 0);
+    assert(solver.solve().modelStatus == ModelStatus.infeasible);
+    auto tiny = solver.tryChangeCoefficient(0, 0, 1e-12);
+    assert(tiny.code == Code.warning && tiny.detail == "Highs_changeCoeff");
+    assert(solver.solve().modelStatus == ModelStatus.infeasible);
+    auto large = solver.tryChangeCoefficient(0, 0, 1e25);
+    assert(large.code == Code.nativeError && large.detail == "Highs_changeCoeff");
+    assert(original.objective == 6 && original.colValue == [3, 0]);
+    solver.close();
+    assert(solver.tryChangeObjectiveOffset(1).code == Code.invalidState);
+    assertThrown!HighsException(solver.changeObjectiveOffset(1));
 }
 
 // The caller can reuse all three CSR arrays immediately after loading.
