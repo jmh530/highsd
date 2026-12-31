@@ -25,6 +25,42 @@ private void checkLp() @safe
     }
 }
 
+private void checkSparseFormats() @safe
+{
+    Csc original = Csc([0, 2, 5], [1, 2, 0, 1, 2], [1, 3, 1, 2, 2]);
+    auto lp = LinearProgram([1, 1], [0, 1], [4, double.infinity],
+        [-double.infinity, 5, 6], [7, 15, double.infinity], original, offset: 3);
+    Csc saved = lp.matrix;
+    enforce(saved.format == MatrixFormat.csc, "Changed Csc default");
+    SparseMatrix rows = csr([0, 1, 3, 5], [1, 0, 1, 0, 1], [1, 1, 2, 3, 2]);
+    lp.matrix = rows;
+    auto solver = Solver.create();
+    solver.load(lp);
+    foreach (bad; [
+        csr([0, 1, 2], [0, 1], [1, 1]),
+        csr([0, 2, 1, 2], [0, 1], [1, 1]),
+        csr([0, 0, 0, 1], [2], [1]),
+        csr([0, 0, 0, 2], [1, 1], [1, 1]),
+        csr([0, 0, 0, 2], [1, 0], [1, 1])])
+    {
+        lp.matrix = bad;
+        enforce(solver.tryLoad(lp).code == Code.invalidArgument, "Invalid CSR accepted");
+    }
+    lp.matrix = saved;
+    lp.matrix.format = cast(MatrixFormat) 99;
+    enforce(solver.tryLoad(lp).code == Code.invalidArgument, "Unknown format accepted");
+    lp.matrix = saved;
+    auto qp = QuadraticProgram(lp, csr([0, 1, 2], [0, 1], [2, 2]));
+    enforce(solver.tryLoad(qp).code == Code.invalidArgument, "CSR Hessian accepted");
+    auto result = solver.solve();
+    enforce(result.hasPrimal && abs(result.objective - 5.75) < 1e-8,
+        "Rejected load changed the CSR model");
+    solver.load(lp);
+    auto restored = solver.solve();
+    enforce(restored.hasPrimal && abs(restored.objective - result.objective) < 1e-8,
+        "Failed to restore CSC model");
+}
+
 private void checkReuse() @safe
 {
     import core.lifetime : move;
@@ -104,6 +140,7 @@ void main(string[] args)
         return;
     }
     checkLp();
+    checkSparseFormats();
     checkReuse();
     checkLimit();
     static assert(is(Index == c.HighsInt));

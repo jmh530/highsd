@@ -183,7 +183,7 @@ struct Solver
         auto status = validate(model);
         if (!status.ok) return status;
 
-        return loadValidated(model, Csc.init);
+        return loadValidated(model, SparseMatrix.init);
     }
 
     /// Validate and load a continuous convex quadratic model.
@@ -198,7 +198,7 @@ struct Solver
         return loadValidated(model.linear, model.hessian);
     }
 
-    private Status loadValidated(scope const LinearProgram model, scope const Csc q) @trusted @nogc
+    private Status loadValidated(scope const LinearProgram model, scope const SparseMatrix q) @trusted @nogc
     {
         state.loaded = false;
         state.mixedInteger = model.hasIntegers;
@@ -233,8 +233,9 @@ struct Solver
     }
 
     // validate proved every slice length, alignment, index and narrowing.
-    // Highs::passModel copies the inputs and appends its own terminal offset.
-    private Status pass(scope const LinearProgram p, scope const Csc q) @trusted @nogc
+    // Highs::passModel copies n starts for CSC or m for CSR when nz > 0,
+    // then appends its own terminal offset. The Hessian always uses CSC.
+    private Status pass(scope const LinearProgram p, scope const SparseMatrix q) @trusted @nogc
     {
         const n = cast(Index) p.cost.length;
         const m = cast(Index) p.rowLower.length;
@@ -242,7 +243,7 @@ struct Solver
         if (state.quadratic)
         {
             return nativeStatus(native!(c.Highs_passModel)(state.handle, n, m, nz,
-                cast(Index) q.values.length, c.kHighsMatrixFormatColwise,
+                cast(Index) q.values.length, p.matrix.format,
                 c.kHighsHessianFormatTriangular, p.sense, p.offset, p.cost.ptr,
                 p.colLower.ptr, p.colUpper.ptr, p.rowLower.ptr, p.rowUpper.ptr,
                 p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr,
@@ -252,13 +253,13 @@ struct Solver
         {
             // VariableType has exactly the imported HighsInt representation.
             return nativeStatus(native!(c.Highs_passMip)(state.handle, n, m, nz,
-                c.kHighsMatrixFormatColwise, p.sense, p.offset, p.cost.ptr,
+                p.matrix.format, p.sense, p.offset, p.cost.ptr,
                 p.colLower.ptr, p.colUpper.ptr, p.rowLower.ptr, p.rowUpper.ptr,
                 p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr,
                 cast(const(Index)*) p.integrality.ptr), "Highs_passMip");
         }
         return nativeStatus(native!(c.Highs_passLp)(state.handle, n, m, nz,
-            c.kHighsMatrixFormatColwise, p.sense, p.offset, p.cost.ptr,
+            p.matrix.format, p.sense, p.offset, p.cost.ptr,
             p.colLower.ptr, p.colUpper.ptr, p.rowLower.ptr, p.rowUpper.ptr,
             p.matrix.starts.ptr, p.matrix.indices.ptr, p.matrix.values.ptr), "Highs_passLp");
     }
@@ -813,6 +814,49 @@ version (unittest)
     solver.changeRowBounds(0, 100, 100);
     auto infeasible = solver.solveInto(SolveBuffers(data[0 .. 2], data[2 .. 5]));
     assert(!infeasible.hasPrimal && abs(data[0] - 0.5) < 1e-8);
+}
+
+// The caller can reuse all three CSR arrays immediately after loading.
+@safe @nogc unittest
+{
+    Index[5] starts = [0, 1, 3, 3, 5];
+    Index[5] columns = [1, 0, 1, 0, 1];
+    double[5] entries = [1, 1, 2, 3, 2];
+    double[2] cost = [1, 1], lower = [0, 1], upper = [4, double.infinity];
+    double[4] lo = [-double.infinity, 5, 0, 6], hi = [7, 15, 0, double.infinity];
+    auto owner = Solver.tryCreate();
+    assert(owner.status.ok);
+    auto loaded = owner.value.tryLoad(LinearProgram(cost[], lower[], upper[], lo[], hi[],
+        csr(starts[], columns[], entries[]), offset: 3));
+    assert(loaded.ok);
+    starts[] = 0;
+    columns[] = 0;
+    entries[] = 0;
+    double[2] x, reduced;
+    double[4] activity, dual;
+    auto buffers = SolveBuffers(x[], activity[], reduced[], dual[]);
+    auto first = owner.value.trySolveInto(buffers);
+    assert(first.status.ok && first.value.hasPrimal && first.value.hasDual);
+    assert(abs(first.value.objective - 5.75) < 1e-8);
+    assert(abs(x[0] - 0.5) < 1e-8 && abs(x[1] - 2.25) < 1e-8);
+    assert(abs(activity[0] - 2.25) < 1e-8 && activity[2] == 0);
+    assert(abs(dual[1] - 0.25) < 1e-8 && abs(dual[3] - 0.25) < 1e-8);
+    assert(abs(reduced[0]) < 1e-8 && abs(reduced[1]) < 1e-8);
+    auto changed = owner.value.tryChangeColBounds(1, 1, 2);
+    assert(changed.ok);
+    auto revised = owner.value.trySolveInto(buffers);
+    assert(revised.status.ok && revised.value.hasPrimal && abs(revised.value.objective - 6) < 1e-8);
+}
+
+@safe unittest
+{
+    auto lp = LinearProgram([1, 2], [1, 0], [4, 3], [0], [0], csr([0, 0], null, null));
+    auto r = solve(lp);
+    assert(r.hasPrimal && r.objective == 1 && r.rowValue[0] == 0);
+    lp.rowLower = lp.rowUpper = null;
+    lp.matrix = csr([0], null, null);
+    r = solve(lp);
+    assert(r.hasPrimal && r.objective == 1 && !r.rowValue.length);
 }
 
 // The native empty-model outcome depends on the column count. A row

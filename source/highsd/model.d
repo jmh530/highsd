@@ -21,32 +21,50 @@ enum Sense : Index
     maximize = c.kHighsObjSenseMaximize
 }
 
-/// A sparse matrix in compressed sparse column (CSC) format.
-///
-/// For column `j`, use entries from `starts[j]` up to, but excluding,
-/// `starts[j + 1]`. Equal offsets describe an empty column. The arrays
-/// use zero-based indices. Combine duplicate entries before loading.
-struct Csc
+/// How the entries of a sparse matrix are grouped.
+enum MatrixFormat : Index
 {
-    /// One offset per column, followed by the total entry count. The first offset is zero.
-    const(Index)[] starts;
-    /// Row numbers in strictly increasing order within each column.
-    const(Index)[] indices;
-    /// One finite coefficient per row index, in the same order.
-    const(double)[] values;
+    /// Compressed sparse column storage.
+    csc = c.kHighsMatrixFormatColwise,
+    /// Compressed sparse row storage.
+    csr = c.kHighsMatrixFormatRowwise
 }
 
-/// Describe a sparse matrix without copying or validating its arrays.
+/// A borrowed view of a sparse matrix. Use $(LINK2 #csc, csc) to supply
+/// one column at a time or $(LINK2 #csr, csr) to supply one row at a time.
+///
+/// Column or row `j` occupies the slice `starts[j] .. starts[j + 1]`
+/// in both `indices` and `values`. Equal offsets describe an empty column
+/// or row. Sort each slice by index and combine duplicates before loading.
+struct SparseMatrix
+{
+    /// One offset per column (CSC) or row (CSR), then the entry count. Start at zero.
+    const(Index)[] starts;
+    /// Zero-based row numbers (CSC) or column numbers (CSR).
+    const(Index)[] indices;
+    /// One finite coefficient per index, in the same order.
+    const(double)[] values;
+    /// Defaults to CSC. Changing this field reinterprets the arrays without converting them.
+    MatrixFormat format = MatrixFormat.csc;
+}
+
+/// Compatibility alias for `SparseMatrix`. Calling `Csc(starts, indices, values)`
+/// still creates a CSC view, but a `Csc` parameter accepts either layout.
+/// Check `matrix.format == MatrixFormat.csc` before treating the offsets as
+/// column starts.
+alias Csc = SparseMatrix;
+
+/// Describe a matrix by column without copying or validating its arrays.
 ///
 /// Params:
 ///     starts = Nondecreasing offsets of length one more than the column count.
-///     indices = Row numbers of the stored entries.
+///     indices = Zero-based row numbers, strictly increasing within each column.
 ///     values = Coefficients with the same length as `indices`.
 /// Returns: A borrowed view. Both `validate` and `Solver.load` check its structure.
-Csc csc(return scope const(Index)[] starts, return scope const(Index)[] indices,
+SparseMatrix csc(return scope const(Index)[] starts, return scope const(Index)[] indices,
     return scope const(double)[] values) @safe pure nothrow @nogc
 {
-    return Csc(starts, indices, values);
+    return SparseMatrix(starts, indices, values, MatrixFormat.csc);
 }
 
 /// Store the coefficients of two row sums, x + 3z and 2x. The y column is empty.
@@ -57,6 +75,29 @@ Csc csc(return scope const(Index)[] starts, return scope const(Index)[] indices,
     auto a = csc([0, 2, 2, 3], [0, 1, 0], [1, 2, 3]);
     assert(a.starts[1] == a.starts[2]);
     assert(a.values[a.starts[2]] == 3);
+}
+
+/// Describe a constraint matrix by row without copying or validating its arrays.
+///
+/// Params:
+///     starts = Nondecreasing offsets of length one more than the row count.
+///     indices = Zero-based column numbers, strictly increasing within each row.
+///     values = Coefficients with the same length as `indices`.
+/// Returns: A borrowed view. Both `validate` and `Solver.load` check its structure.
+SparseMatrix csr(return scope const(Index)[] starts, return scope const(Index)[] indices,
+    return scope const(double)[] values) @safe pure nothrow @nogc
+{
+    return SparseMatrix(starts, indices, values, MatrixFormat.csr);
+}
+
+/// Store the same two sums, x + 3z and 2x, by row. The first row skips y.
+@safe unittest
+{
+    import highsd;
+
+    auto a = csr([0, 2, 3], [0, 2, 0], [1, 3, 2]);
+    assert(a.indices[a.starts[0] .. a.starts[1]] == [0, 2]);
+    assert(a.values[a.starts[1]] == 2);
 }
 
 /// The values a variable may take within its bounds. For a binary variable,
@@ -78,7 +119,8 @@ enum VariableType : Index
 ///
 /// For n variables and m constraints, supply n costs, n pairs of column
 /// bounds and m pairs of row bounds. A model with only variable bounds
-/// has two empty row slices and n + 1 zero offsets in its matrix.
+/// has two empty row slices and either n + 1 zero offsets (CSC) or
+/// a single zero offset (CSR).
 /// Set `sense` to `Sense.maximize` to maximize the objective.
 struct LinearProgram
 {
@@ -92,8 +134,8 @@ struct LinearProgram
     const(double)[] rowLower;
     /// Upper bound for each row sum, at least its lower bound.
     const(double)[] rowUpper;
-    /// Constraint coefficients. Supply one column per variable even when there are no rows.
-    Csc matrix;
+    /// Constraint coefficients grouped by column (`csc`) or row (`csr`).
+    SparseMatrix matrix;
     /// Minimize by default.
     Sense sense = Sense.minimize;
     /// Finite constant added to the objective. Defaults to zero.
@@ -139,7 +181,7 @@ struct QuadraticProgram
     /// Linear objective, bounds and constraints. Use continuous variables and minimization.
     LinearProgram linear;
     /// Lower triangle of Q in CSC format, with one row and column per variable.
-    Csc hessian;
+    SparseMatrix hessian;
 }
 
 /// Minimize x² + xy + y² − 4x − 5y with nonnegative x and y.
@@ -176,33 +218,40 @@ package bool aligned(T)(scope T[] data) @trusted pure nothrow @nogc
     return !data.length || cast(size_t) data.ptr % T.alignof == 0;
 }
 
-private Status checkMatrix(scope const Csc a, size_t cols, size_t rows, bool hessian = false)
+private Status checkMatrix(scope const SparseMatrix a, size_t cols, size_t rows, bool hessian = false)
     @safe pure nothrow @nogc
 {
+    if (a.format != MatrixFormat.csc && a.format != MatrixFormat.csr)
+        return invalid("Unknown sparse matrix format");
+    const byRow = a.format == MatrixFormat.csr;
+    if (hessian && byRow) return invalid("Expected a CSC Hessian");
+    const groups = byRow ? rows : cols;
+    const indexLimit = byRow ? cols : rows;
     const nz = a.indices.length;
-    if (!fits(nz) || a.values.length != nz || a.starts.length != cols + 1)
-        return invalid("Inconsistent CSC lengths");
+    if (!fits(nz) || a.values.length != nz || a.starts.length != groups + 1)
+        return invalid("Inconsistent sparse matrix lengths");
     // HiGHS inserts missing diagonal entries in a triangular Hessian.
     if (hessian && !fits(nz + cols)) return invalid("Hessian size overflow");
     if (!aligned(a.starts) || !aligned(a.indices) || !aligned(a.values))
-        return invalid("Unaligned CSC array");
+        return invalid("Unaligned sparse matrix array");
     if (a.starts[0] != 0 || a.starts[$ - 1] != nz)
-        return invalid("Invalid first or terminal CSC offset");
-    foreach (j; 0 .. cols)
+        return invalid("Invalid first or terminal sparse matrix offset");
+    foreach (j; 0 .. groups)
     {
         const begin = a.starts[j];
         const end = a.starts[j + 1];
-        if (end < begin || end > nz) return invalid("Invalid CSC offsets");
+        if (end < begin || end > nz) return invalid("Invalid sparse matrix offsets");
         Index previous = -1;
         foreach (k; begin .. end)
         {
-            const row = a.indices[k];
-            if (row <= previous || row >= rows)
-                return invalid("CSC row indices must be in range, sorted and unique");
+            const index = a.indices[k];
+            if (index <= previous || index >= indexLimit)
+                return invalid(byRow ? "CSR column indices must be in range, sorted and unique"
+                                     : "CSC row indices must be in range, sorted and unique");
             if (!isFinite(a.values[k])) return invalid("Nonfinite matrix entry");
-            if (hessian && (row < j || (row == j && a.values[k] < 0)))
+            if (hessian && (index < j || (index == j && a.values[k] < 0)))
                 return invalid("Expected lower triangle and nonnegative Hessian diagonal");
-            previous = row;
+            previous = index;
         }
     }
     return success;
@@ -290,9 +339,27 @@ Status validate(scope const QuadraticProgram model) @safe pure nothrow @nogc
     {
         lp.matrix = bad;
         assert(lp.validate.code == Code.invalidArgument);
+        // This square model has identical storage rules in both orientations.
+        lp.matrix.format = MatrixFormat.csr;
+        assert(lp.validate.code == Code.invalidArgument);
     }
     lp.matrix = csc([0, 0, 0], null, null);
     assert(lp.validate.ok);
     lp.colLower = [0, 5];
     assert(!lp.validate.ok);
+}
+
+@safe pure nothrow @nogc unittest
+{
+    Index[3] starts = [0, 2, 2];
+    Index[2] columns = [0, 2];
+    double[2] entries = [1, 3];
+    auto a = csr(starts[], columns[], entries[]);
+    assert(a.format == MatrixFormat.csr && a.values is entries[]);
+    assert(checkMatrix(a, 3, 2).ok);
+    assert(!checkMatrix(a, 2, 3).ok);
+    assert(!checkMatrix(a, 2, 2).ok);
+    assert(!checkMatrix(a, 3, 2, true).ok);
+    a.format = cast(MatrixFormat) 99;
+    assert(!checkMatrix(a, 3, 2).ok);
 }
