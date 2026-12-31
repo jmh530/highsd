@@ -53,9 +53,8 @@ arrays for compressed sparse column storage (CSC).
 | `indices` | `[1, 2, 0, 1, 2]` | The zero-based row of each coefficient. |
 | `values` | `[1, 3, 1, 2, 2]` | The coefficients in column order. |
 
-If you build one constraint at a time, the development version also
-supports compressed sparse row storage (CSR). Read across each row and
-skip zeros. The first row contains only y
+If you build one constraint at a time, use compressed sparse row storage
+(CSR). Read across each row and skip zeros. The first row contains only y
 (column 1). The next two rows each contain x and y (columns 0 and 1).
 You can replace the `matrix` field in the first example with this line.
 
@@ -439,7 +438,7 @@ lib directory and run `tests/consumer/build/highsd-consumer --expect-mismatch`.
 
 The [repeated-solve benchmark](../benchmarks/README.md) compares owned
 snapshots and caller buffers. It checks all four vectors and rejects D GC
-allocations on the caller path. See the [release checklist](0.1.0.md)
+allocations on the caller path. See the [release checklist](0.2.0.md)
 for native sanitizer checks.
 
 ### Test a versioned dependency
@@ -450,8 +449,8 @@ the repository root after [native setup](native.md). Use Python 3.8 or
 later. On Windows you can substitute `py -3` for `python3`.
 
 ```sh
-python3 tests/versioned.py dmd 0.1.0
-python3 tests/versioned.py ldc2 0.1.0
+python3 tests/versioned.py dmd 0.2.0
+python3 tests/versioned.py ldc2 0.2.0
 ```
 
 The [script](../tests/versioned.py) creates a temporary application and
