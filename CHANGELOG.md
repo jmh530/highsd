@@ -8,6 +8,10 @@
 - Use `changeCoefficient` to insert, replace or remove a constraint
   coefficient and `changeObjectiveOffset` to set the constant term.
   Each operation also has a checked `try` form.
+- Direct calls to the scalar bound setters still work. If you take a
+  delegate such as `&solver.changeColBounds`, [specify its type](docs/guide.md#bound-setter-delegates)
+  so the compiler can select the scalar overload. This also applies to
+  `changeRowBounds` and both checked forms.
 
 ## 0.2.0 (2026-12-30)
 

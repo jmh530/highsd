@@ -271,14 +271,20 @@ indices start at zero. Batch changes, `changeCoefficient` and
   For example, if the old offset is 3, `changeObjectiveOffset(5)` raises
   the objective by 2 at every feasible point.
 - `changeCoefficient(row, col, value)` inserts or replaces one constraint
-  coefficient. Use zero to remove it. HiGHS can treat a tiny value as
-  zero. Use `tryChangeCoefficient` to check for a warning.
+  coefficient. Use zero to remove an existing entry.
 - Call `load` again to change the dimensions, Hessian or variable types.
   Inserting or removing many entries can involve repeated shifts of the
   sparse arrays. Consider loading a revised matrix in one call instead.
 
 If validation rejects a replacement, the previous model remains usable.
 If the native load itself fails, load a model successfully before solving again.
+
+**Coefficient warnings.** HiGHS 1.16.1 treats a sufficiently small nonzero
+value as zero. It warns when this removes an existing entry or leaves an
+absent entry unchanged. Setting an already absent entry to exactly zero
+also gives a warning. Check `tryChangeCoefficient(...).code` for `Code.warning`
+at the time of the edit. The throwing form returns normally on a warning,
+and the warning does not carry over to `SolveInfo.warning` on the next solve.
 
 ### Update several costs or bounds
 
@@ -313,6 +319,24 @@ before passing it to HiGHS in one call. Invalid input leaves the model
 unchanged. If HiGHS itself reports an error, reload the model before
 relying on its contents. Use `tryChangeColCosts`, `tryChangeColBounds` or
 `tryChangeRowBounds` to inspect the returned status, including warnings.
+
+### Bound setter delegates
+
+Direct calls such as `solver.changeColBounds(0, 1, 2)` still work. If you
+used `auto update = &solver.changeColBounds;` in 0.2.x, the compiler now
+needs a delegate type to select the scalar overload. For example, with a
+loaded `solver`, you can bind a throwing setter and a checked setter.
+
+```d
+scope void delegate(size_t, double, double) @safe update = &solver.changeColBounds;
+scope Status delegate(size_t, double, double) @safe @nogc check = &solver.tryChangeRowBounds;
+
+update(0, 1, 2);
+check(0, 1, 2).orThrow();
+```
+
+The same signatures work for rows and columns. Each delegate refers to the
+original solver. Use it before moving or closing that solver.
 
 ### Who owns the results?
 

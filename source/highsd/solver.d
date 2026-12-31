@@ -635,9 +635,13 @@ struct Solver
     }
 
     /// Set one constraint coefficient at a zero-based row and column.
-    /// Supply a finite value. Zero removes the entry. HiGHS can treat a tiny
-    /// value as zero and return a warning. A nonzero edit requires room for
-    /// one more stored entry, since the coefficient may be new.
+    /// Supply a finite value. Zero removes an existing entry. A nonzero edit
+    /// requires room for one more stored entry, since the coefficient may be new.
+    ///
+    /// HiGHS warns when it treats a tiny nonzero value as zero, which can
+    /// remove an existing entry. It also warns when you set an absent entry
+    /// to zero. These warnings apply only to the edit and do not carry over
+    /// to the next solve.
     Status tryChangeCoefficient(size_t row, size_t col, double value) @trusted @nogc
     {
         import std.math : isFinite;
@@ -651,8 +655,8 @@ struct Solver
             cast(Index) row, cast(Index) col, value), "Highs_changeCoeff");
     }
 
-    /// Insert, replace or remove one constraint coefficient. To detect
-    /// rounding to zero, inspect the status from `tryChangeCoefficient`.
+    /// Insert, replace or remove one constraint coefficient. Warnings return
+    /// normally. Use `tryChangeCoefficient` to detect them.
     /// Throws: `HighsException` if `tryChangeCoefficient` fails.
     void changeCoefficient(size_t row, size_t col, double value) @safe
     {

@@ -61,6 +61,28 @@ private void checkSparseFormats() @safe
         "Failed to restore CSC model");
 }
 
+private void checkCoefficientWarnings() @safe
+{
+    auto solver = Solver.create();
+    solver.load(LinearProgram([1], [0], [2], [1], [2], csc([0, 1], [0], [1])));
+    auto original = solver.solve();
+    enforce(original.hasPrimal && original.objective == 1, "Initial constraint");
+
+    auto removed = solver.tryChangeCoefficient(0, 0, 1e-12);
+    enforce(removed.code == Code.warning && removed.detail == "Highs_changeCoeff",
+        "Missing warning for removal of an existing coefficient");
+    auto afterRemoval = solver.solve();
+    enforce(afterRemoval.modelStatus == ModelStatus.infeasible && !afterRemoval.warning,
+        "Expected an infeasible empty row without a solve warning");
+
+    auto absent = solver.tryChangeCoefficient(0, 0, 0);
+    enforce(absent.code == Code.warning && absent.detail == "Highs_changeCoeff",
+        "Missing warning for zeroing an absent coefficient");
+    auto afterZero = solver.solve();
+    enforce(afterZero.modelStatus == ModelStatus.infeasible && !afterZero.warning,
+        "Zeroing an absent coefficient changed the outcome or leaked a warning");
+}
+
 private void checkBatchEdits() @safe
 {
     auto solver = Solver.create();
@@ -214,11 +236,21 @@ void main(string[] args)
     }
     checkLp();
     checkSparseFormats();
+    checkCoefficientWarnings();
     checkBatchEdits();
     checkQuadraticEdits();
     checkReuse();
     checkLimit();
     static assert(is(Index == c.HighsInt));
+    static assert(__traits(compiles, () @safe {
+        Solver solver;
+        alias SetBounds = void delegate(size_t, double, double) @safe;
+        alias TrySetBounds = Status delegate(size_t, double, double) @safe @nogc;
+        scope SetBounds col = &solver.changeColBounds;
+        scope SetBounds row = &solver.changeRowBounds;
+        scope TrySetBounds tryCol = &solver.tryChangeColBounds;
+        scope TrySetBounds tryRow = &solver.tryChangeRowBounds;
+    }));
     static assert(!__traits(compiles, Solver(cast(void*) 1)));
     static assert(!__traits(compiles, () @safe { Solver s; auto state = s.tupleof[0]; }));
     static assert(!__traits(compiles, () @safe { Solver s; s.tupleof[1] = null; }));
