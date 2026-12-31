@@ -19,13 +19,13 @@ Each constraint bounds a weighted sum of variables.
 | `cost` | n | Linear objective coefficients in variable order. |
 | `colLower`, `colUpper` | n each | Bounds on the variables. Equal bounds fix a variable. |
 | `rowLower`, `rowUpper` | m each | Bounds on the row sums. Equal bounds impose an equality. |
-| `matrix` | m × n | Constraint coefficients in [CSC format](#building-the-constraint-matrix). |
+| `matrix` | m × n | Constraint coefficients in [CSC or CSR format](#building-the-constraint-matrix). |
 | `sense` | One value | `Sense.minimize` by default, or `Sense.maximize`. |
 | `offset` | One value | Constant added to the objective. Defaults to zero. |
 | `integrality` | Empty or n | Leave empty for a continuous problem, or specify [each variable's type](#integer-variables). |
 
 The model borrows these arrays. Use `double` for coefficients and bounds,
-`Index` for offsets and row numbers, and `VariableType` for integrality.
+`Index` for offsets and indices, and `VariableType` for integrality.
 Keep the arrays alive through `solve(model)` or `solver.load(model)`.
 A [quadratic program](#quadratic-objective) pairs the same linear data
 with an n × n Hessian.
@@ -53,16 +53,33 @@ arrays for compressed sparse column storage (CSC).
 | `indices` | `[1, 2, 0, 1, 2]` | The zero-based row of each coefficient. |
 | `values` | `[1, 3, 1, 2, 2]` | The coefficients in column order. |
 
-For n columns, supply n + 1 offsets. Start at zero and end at the length
-of both `indices` and `values`. Repeat an offset for an empty column.
-Within each column, sort by row and combine duplicate entries. Use
-`Index[]` for stored offsets and row numbers so their width matches HiGHS.
+If you build one constraint at a time, the development version also
+supports compressed sparse row storage (CSR). Read across each row and
+skip zeros. The first row contains only y
+(column 1). The next two rows each contain x and y (columns 0 and 1).
+You can replace the `matrix` field in the first example with this line.
+
+```d
+matrix: csr([0, 1, 3, 5], [1, 0, 1, 0, 1], [1, 1, 2, 3, 2])
+```
+
+Supply n + 1 offsets for CSC or m + 1 for CSR. Start at zero and end at
+the length of both `indices` and `values`. Repeat an offset for an empty
+column (CSC) or row (CSR). Within each group, indices must be strictly
+increasing. Sort entries and combine duplicates before loading.
+
+Both helpers return a `SparseMatrix` that borrows the arrays. Its `format`
+field tells HiGHS how to read them. The original `Csc(starts, indices, values)`
+still defaults to `MatrixFormat.csc`. highsd passes either layout directly
+to HiGHS, which copies the data and may allocate storage to reorder it.
+Variable and constraint order in the results stays the same.
 
 Use `-double.infinity` for a missing lower bound and `double.infinity`
 for a missing upper bound.
 Each lower bound must be at most its upper bound. NaNs are invalid.
 Use finite coefficients and offsets. For two variables with no constraint rows,
-pass `null` for both row bounds and `csc([0, 0, 0], null, null)` for the matrix.
+pass `null` for both row bounds and use `csc([0, 0, 0], null, null)` or
+`csr([0], null, null)` for the matrix.
 
 Call `validate(model)` to check the arrays without creating a solver.
 It returns a `Status` and runs the same D checks as `load`. It cannot
@@ -111,8 +128,8 @@ Minimize `x² + xy + y² − 4x − 5y` over nonnegative x and y. HiGHS uses
 the convention `0.5 x'Qx + cost' x + offset`. The factor of one half
 means that each squared term needs a 2 on the diagonal of Q. The two
 symmetric off-diagonal entries together produce the single term xy.
-Store the lower triangle only, so the first column contains 2 and 1,
-and the second contains just 2.
+Store the lower triangle of Q in CSC format even when the constraints
+use CSR. The first column contains 2 and 1, and the second contains just 2.
 
 ```d
 import highsd;
@@ -395,9 +412,10 @@ dub run --root=benchmarks/repeated --build=release --compiler=dmd --skip-registr
 dub build --build=docs --compiler=dmd --skip-registry=all
 ```
 
-The [numerical tests](../tests/numerical/source/app.d) check sparse LP
-optima and duals with and without row scaling, constrained convex QPs and
-binary knapsacks with independently enumerated optima. They also cycle
+The [numerical tests](../tests/numerical/source/app.d) run each model with
+both CSC and CSR constraints. They check sparse LP optima and duals with
+and without row scaling, constrained convex QPs and binary knapsacks
+with independently enumerated optima. They also cycle
 through 500 solver lifetimes, moving each solver and checking the solution
 buffers before and after an infeasible solve. These checks run in release
 mode, as do the checks in the separate [consumer](../tests/consumer/source/app.d).

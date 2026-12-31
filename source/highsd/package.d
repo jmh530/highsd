@@ -45,7 +45,7 @@ public import highsd.result;
     assert(result.hasPrimal && result.colValue[0] == 2);
 }
 
-/// Signed integer type for sparse offsets, row indices and HiGHS integer options.
+/// Signed integer type for sparse offsets, row and column indices and HiGHS integer options.
 /// The installed headers select a 32-bit or 64-bit `HighsInt`. Use `Index`
 /// for stored indices so the same model code works with either build.
 alias Index = c.HighsInt;

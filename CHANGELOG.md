@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Supply constraints by row with `csr` or by column with `csc` for LP,
+  MILP and continuous convex QP models. Hessians still require
+  lower-triangular CSC storage.
+- `Csc` is now an alias for `SparseMatrix`. Existing three-argument
+  constructors still select CSC. The new `format` field changes the
+  layout of the matrix and the models that contain it. Rebuild code
+  that passes these types across a binary interface.
+
 ## 0.1.1 (2026-12-30)
 
 This release updates the documentation. The D API, solver behavior and

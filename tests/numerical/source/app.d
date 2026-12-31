@@ -19,10 +19,10 @@ private void checkClose(string label, size_t i, double actual, double expected,
 // Put every row at the bound favored by its signed price. The resulting
 // triangular system has one solution. Rescaling a row changes its dual
 // inversely and leaves the optimum unchanged.
-private void checkLinear(size_t n, bool scaled, Sense sense) @safe
+private void checkLinear(size_t n, bool scaled, Sense sense, MatrixFormat format) @safe
 {
-    auto starts = new Index[n + 1], rows = new Index[2 * n - 1];
-    auto entries = new double[rows.length];
+    auto starts = new Index[n + 1], indices = new Index[2 * n - 1];
+    auto entries = new double[indices.length];
     auto x = new double[n], price = new double[n], scale = new double[n];
     auto activity = new double[n], cost = new double[n];
     auto lo = new double[n], hi = new double[n];
@@ -47,17 +47,19 @@ private void checkLinear(size_t n, bool scaled, Sense sense) @safe
         // c = A' y. Compute the objective independently in row space.
         cost[j] = price[j] - (j + 1 < n ? price[j + 1] / 4 : 0);
         objective += price[j] * activity[j];
-        starts[j] = cast(Index) (2 * j);
-        rows[2 * j] = cast(Index) j;
+        indices[2 * j] = cast(Index) j;
         entries[2 * j] = scale[j];
         if (j + 1 < n)
         {
-            rows[2 * j + 1] = cast(Index) (j + 1);
+            // The subdiagonal entry belongs to column j and row j + 1.
+            starts[j + 1] = cast(Index) (2 * j + (format == MatrixFormat.csr ? 1 : 2));
+            indices[2 * j + 1] = cast(Index) (format == MatrixFormat.csr ? j : j + 1);
             entries[2 * j + 1] = -scale[j + 1] / 4;
         }
     }
     starts[n] = cast(Index) entries.length;
-    auto lp = LinearProgram(cost, lower, upper, lo, hi, csc(starts, rows, entries), sense, 7);
+    auto matrix = SparseMatrix(starts, indices, entries, format);
+    auto lp = LinearProgram(cost, lower, upper, lo, hi, matrix, sense, 7);
     auto r = solve(lp);
     enforce(r.modelStatus == ModelStatus.optimal && r.hasDual, "Missing LP optimum or dual");
     enforce(r.colValue.length == n && r.rowValue.length == n &&
@@ -75,7 +77,7 @@ private void checkLinear(size_t n, bool scaled, Sense sense) @safe
 // Minimize (x-t)'Q(x-t)/2 + 2 sum(x-t) + 3 subject to sum(x) = sum(t).
 // The linear term vanishes on the feasible set but shifts the unconstrained
 // optimum. Q is positive definite with diagonal 4 and adjacent entries -1.
-private void checkQuadratic(size_t n) @safe
+private void checkQuadratic(size_t n, MatrixFormat format) @safe
 {
     auto target = new double[n], cost = new double[n];
     auto lower = new double[n], upper = new double[n];
@@ -108,7 +110,10 @@ private void checkQuadratic(size_t n) @safe
     }
     a[n] = cast(Index) n;
     q[n] = cast(Index) value.length;
-    auto lp = LinearProgram(cost, lower, upper, [sum], [sum], csc(a, row, ones), offset: offset);
+    auto matrix = format == MatrixFormat.csr
+        ? csr([0, cast(Index) n], a[0 .. n], ones)
+        : csc(a, row, ones);
+    auto lp = LinearProgram(cost, lower, upper, [sum], [sum], matrix, offset: offset);
     auto solver = Solver.create();
     solver.load(QuadraticProgram(lp, csc(q, index, value)));
     auto point = new double[n];
@@ -122,7 +127,7 @@ private void checkQuadratic(size_t n) @safe
 }
 
 // Enumerate all subsets so a tie between optimal orders is harmless.
-private void checkBinary() @safe
+private void checkBinary(MatrixFormat format) @safe
 {
     double[8] weight = [2, 3, 4, 5, 7, 8, 9, 11];
     double[8] profit = [5, 4, 8, 7, 11, 13, 16, 18];
@@ -130,9 +135,13 @@ private void checkBinary() @safe
     VariableType[8] types = VariableType.integer;
     Index[9] starts = [0, 1, 2, 3, 4, 5, 6, 7, 8];
     Index[8] row;
+    Index[2] offsets = [0, 8];
+    auto matrix = format == MatrixFormat.csr
+        ? csr(offsets[], starts[0 .. 8], weight[])
+        : csc(starts[], row[], weight[]);
     auto solver = Solver.create();
     solver.load(LinearProgram(profit[], lower[], upper[], [0], [0],
-        csc(starts[], row[], weight[]), Sense.maximize, integrality: types[]));
+        matrix, Sense.maximize, integrality: types[]));
     foreach (capacity; 1 .. 25)
     {
         double best = 0;
@@ -203,12 +212,15 @@ private void checkLifetimes() @safe
 
 void main() @safe
 {
-    foreach (n; [1, 2, 7, 31, 256, 4_096])
-        foreach (scaled; [false, true])
-            foreach (sense; [Sense.minimize, Sense.maximize])
-                checkLinear(n, scaled, sense);
-    foreach (n; [2, 7, 29, 113]) checkQuadratic(n);
-    checkBinary();
+    foreach (format; [MatrixFormat.csc, MatrixFormat.csr])
+    {
+        foreach (n; [1, 2, 7, 31, 256, 4_096])
+            foreach (scaled; [false, true])
+                foreach (sense; [Sense.minimize, Sense.maximize])
+                    checkLinear(n, scaled, sense, format);
+        foreach (n; [2, 7, 29, 113]) checkQuadratic(n, format);
+        checkBinary(format);
+    }
     checkLifetimes();
     writeln("Passed sparse LP, convex QP, binary knapsack and solver lifetime checks");
 }

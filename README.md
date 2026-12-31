@@ -43,7 +43,9 @@ are `[2.25, 5, 6]`, available in `result.rowValue`.
 
 Each variable is a column. Each constraint is a row. The call to `csc`
 groups the coefficients by variable, with the two entries for x followed
-by the three for y. The guide [walks through the arrays](docs/guide.md#building-the-constraint-matrix).
+by the three for y. The development version also accepts coefficients
+grouped by constraint with `csr`. The guide
+[shows both layouts](docs/guide.md#building-the-constraint-matrix).
 If you omit `sense` and `offset`, the model minimizes the objective
 with a constant term of zero.
 
@@ -160,14 +162,15 @@ feasible point. Check `hasPrimal` before using that point and
 
 ## Working with HiGHS
 
-- [Sparse models](docs/guide.md#building-the-constraint-matrix) use zero-based
-  compressed sparse column (CSC) storage. Use `Index` for offsets and row numbers.
+- [Sparse constraints](docs/guide.md#building-the-constraint-matrix) accept
+  compressed sparse column (CSC) or row (CSR) storage. Use `Index` for
+  zero-based offsets and indices.
 - [Integer and binary variables](docs/guide.md#integer-variables) use
   `LinearProgram.integrality`. For a binary variable, use `VariableType.integer`
   with bounds 0 and 1.
 - [Quadratic objectives](docs/guide.md#quadratic-objective) use
   `QuadraticProgram(linear, hessian)`. Supply the lower triangle of a positive
-  semidefinite Hessian for continuous minimization.
+  semidefinite Hessian in CSC format for continuous minimization.
 - [Solver options](docs/guide.md#options) control logging, presolve, tolerances
   and limits. A new solver is quiet.
 - See [results and storage](docs/guide.md#who-owns-the-results) for when
