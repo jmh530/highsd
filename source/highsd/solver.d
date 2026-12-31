@@ -79,8 +79,14 @@ enum IntOption
 /// A solver cannot be copied. Transfer ownership with `core.lifetime.move`.
 /// Keep each solver on one thread and never move or close it during a call.
 /// Options survive a model replacement. Changes to a loaded model take
-/// effect on the next solve. Bound changes replace both endpoints. To
-/// change the matrix, variable types or objective offset, load a new model.
+/// effect on the next solve. Bound changes replace both endpoints.
+/// Load a new model to change its dimensions, variable types or Hessian.
+///
+/// Batch edits accept a zero-based starting position or strictly increasing
+/// indices. Supply aligned arrays of equal length and keep them unchanged
+/// during the call. HiGHS copies the data. An empty batch does nothing.
+/// Validation checks the entire batch before changing the model. After a
+/// native edit error, reload the model before relying on its contents.
 ///
 /// Checked operations on a closed solver return `Code.invalidState`.
 /// Solving and changing coefficients or bounds also require a loaded model.
@@ -433,6 +439,247 @@ struct Solver
     void changeColCost(size_t col, double cost) @safe
     {
         tryChangeColCost(col, cost).orThrow();
+    }
+
+    // A loaded model's dimensions already fit Index and the byte size of
+    // any slice of that length. Subtract before adding an inclusive end.
+    private static Status checkSelection(size_t first, size_t count, size_t limit)
+        @safe pure nothrow @nogc
+    {
+        if (first > limit || count > limit - first)
+            return invalid("Update range exceeds model dimensions");
+        return success;
+    }
+
+    private static Status checkSelection(scope const(Index)[] indices, size_t count, size_t limit)
+        @safe pure nothrow @nogc
+    {
+        if (indices.length != count || count > limit)
+            return invalid("Expected one index per update within model dimensions");
+        if (!aligned(indices)) return invalid("Unaligned update indices");
+        Index previous = -1;
+        foreach (index; indices)
+        {
+            if (index <= previous || index >= limit)
+                return invalid("Update indices must be in range and strictly increasing");
+            previous = index;
+        }
+        return success;
+    }
+
+    private Status checkBoundsBatch(T)(scope T selection, size_t limit,
+        scope const(double)[] lower, scope const(double)[] upper) const @safe @nogc
+    {
+        auto status = ready();
+        if (!status.ok) return status;
+        if (lower.length != upper.length) return invalid("Mismatched bound lengths");
+        status = checkSelection(selection, lower.length, limit);
+        if (!status.ok) return status;
+        if (!aligned(lower) || !aligned(upper)) return invalid("Unaligned bounds");
+        foreach (i, lo; lower)
+            if (!validBounds(lo, upper[i])) return invalid("Invalid bounds");
+        return success;
+    }
+
+    private Status checkCostBatch(T)(scope T selection, scope const(double)[] costs)
+        const @safe @nogc
+    {
+        import std.math : isFinite;
+        auto status = ready();
+        if (!status.ok) return status;
+        status = checkSelection(selection, costs.length, numCols);
+        if (!status.ok) return status;
+        if (!aligned(costs)) return invalid("Unaligned costs");
+        foreach (cost; costs)
+            if (!isFinite(cost)) return invalid("Nonfinite objective coefficient");
+        return success;
+    }
+
+    // The checks above establish alignment, lengths and representable indices
+    // before we take pointers. HiGHS copies the slices during each call.
+    // Skip empty batches before computing an inclusive end or passing pointers.
+    /// Replace linear costs for consecutive columns starting at `first`.
+    /// The range length is the number of costs.
+    /// All costs must be finite. An empty range may start at `numCols`.
+    Status tryChangeColCosts(size_t first, scope const(double)[] costs) @trusted @nogc
+    {
+        auto status = checkCostBatch(first, costs);
+        if (!status.ok || !costs.length) return status;
+        return nativeStatus(native!(c.Highs_changeColsCostByRange)(state.handle,
+            cast(Index) first, cast(Index) (first + costs.length - 1), costs.ptr),
+            "Highs_changeColsCostByRange");
+    }
+
+    /// Replace linear costs for consecutive columns starting at `first`.
+    /// Throws: `HighsException` if `tryChangeColCosts` fails.
+    void changeColCosts(size_t first, scope const(double)[] costs) @safe
+    {
+        tryChangeColCosts(first, costs).orThrow();
+    }
+
+    /// Replace linear costs for selected columns.
+    /// Supply strictly increasing zero-based column indices and
+    /// one finite cost per index.
+    Status tryChangeColCosts(scope const(Index)[] columns, scope const(double)[] costs) @trusted @nogc
+    {
+        auto status = checkCostBatch(columns, costs);
+        if (!status.ok || !costs.length) return status;
+        return nativeStatus(native!(c.Highs_changeColsCostBySet)(state.handle,
+            cast(Index) costs.length, columns.ptr, costs.ptr),
+            "Highs_changeColsCostBySet");
+    }
+
+    /// Replace linear costs for selected columns.
+    /// Throws: `HighsException` if `tryChangeColCosts` fails.
+    void changeColCosts(scope const(Index)[] columns, scope const(double)[] costs) @safe
+    {
+        tryChangeColCosts(columns, costs).orThrow();
+    }
+
+    /// Replace both bounds for consecutive columns starting at `first`.
+    /// The range length is the number of bound pairs.
+    /// Supply equal-length arrays. An empty range may start at `numCols`.
+    Status tryChangeColBounds(size_t first,
+        scope const(double)[] lower, scope const(double)[] upper) @trusted @nogc
+    {
+        auto status = checkBoundsBatch(first, numCols, lower, upper);
+        if (!status.ok || !lower.length) return status;
+        return nativeStatus(native!(c.Highs_changeColsBoundsByRange)(state.handle,
+            cast(Index) first, cast(Index) (first + lower.length - 1), lower.ptr, upper.ptr),
+            "Highs_changeColsBoundsByRange");
+    }
+
+    /// Replace both bounds for consecutive columns starting at `first`.
+    /// Throws: `HighsException` if `tryChangeColBounds` fails.
+    void changeColBounds(size_t first,
+        scope const(double)[] lower, scope const(double)[] upper) @safe
+    {
+        tryChangeColBounds(first, lower, upper).orThrow();
+    }
+
+    /// Replace both bounds for selected columns.
+    /// Supply strictly increasing zero-based column indices and
+    /// one lower and upper bound per index.
+    Status tryChangeColBounds(scope const(Index)[] columns,
+        scope const(double)[] lower, scope const(double)[] upper) @trusted @nogc
+    {
+        auto status = checkBoundsBatch(columns, numCols, lower, upper);
+        if (!status.ok || !lower.length) return status;
+        return nativeStatus(native!(c.Highs_changeColsBoundsBySet)(state.handle,
+            cast(Index) lower.length, columns.ptr, lower.ptr, upper.ptr),
+            "Highs_changeColsBoundsBySet");
+    }
+
+    /// Replace both bounds for selected columns.
+    /// Throws: `HighsException` if `tryChangeColBounds` fails.
+    void changeColBounds(scope const(Index)[] columns,
+        scope const(double)[] lower, scope const(double)[] upper) @safe
+    {
+        tryChangeColBounds(columns, lower, upper).orThrow();
+    }
+
+    /// Replace both bounds for consecutive rows starting at `first`.
+    /// The range length is the number of bound pairs.
+    /// Supply equal-length arrays. An empty range may start at `numRows`.
+    Status tryChangeRowBounds(size_t first,
+        scope const(double)[] lower, scope const(double)[] upper) @trusted @nogc
+    {
+        auto status = checkBoundsBatch(first, numRows, lower, upper);
+        if (!status.ok || !lower.length) return status;
+        return nativeStatus(native!(c.Highs_changeRowsBoundsByRange)(state.handle,
+            cast(Index) first, cast(Index) (first + lower.length - 1), lower.ptr, upper.ptr),
+            "Highs_changeRowsBoundsByRange");
+    }
+
+    /// Replace both bounds for consecutive rows starting at `first`.
+    /// Throws: `HighsException` if `tryChangeRowBounds` fails.
+    void changeRowBounds(size_t first,
+        scope const(double)[] lower, scope const(double)[] upper) @safe
+    {
+        tryChangeRowBounds(first, lower, upper).orThrow();
+    }
+
+    /// Replace both bounds for selected rows.
+    /// Supply strictly increasing zero-based row indices and
+    /// one lower and upper bound per index.
+    Status tryChangeRowBounds(scope const(Index)[] rows,
+        scope const(double)[] lower, scope const(double)[] upper) @trusted @nogc
+    {
+        auto status = checkBoundsBatch(rows, numRows, lower, upper);
+        if (!status.ok || !lower.length) return status;
+        return nativeStatus(native!(c.Highs_changeRowsBoundsBySet)(state.handle,
+            cast(Index) lower.length, rows.ptr, lower.ptr, upper.ptr),
+            "Highs_changeRowsBoundsBySet");
+    }
+
+    /// Replace both bounds for selected rows.
+    /// Throws: `HighsException` if `tryChangeRowBounds` fails.
+    void changeRowBounds(scope const(Index)[] rows,
+        scope const(double)[] lower, scope const(double)[] upper) @safe
+    {
+        tryChangeRowBounds(rows, lower, upper).orThrow();
+    }
+
+    /// Update two consecutive costs and the bounds of two nonadjacent variables.
+    @safe unittest
+    {
+        import highsd;
+
+        auto solver = Solver.create();
+        solver.load(LinearProgram([1, 1, 1], [0, 0, 0], [5, 5, 5],
+            null, null, csr([0], null, null)));
+        solver.changeColCosts(1, [-1, -2]);
+        solver.changeColBounds([0, 2], [1, 0], [5, 3]);
+        auto result = solver.solve();
+        assert(result.hasPrimal && result.colValue == [1, 5, 3]);
+    }
+
+    /// Set one constraint coefficient at a zero-based row and column.
+    /// Supply a finite value. Zero removes an existing entry. A nonzero edit
+    /// requires room for one more stored entry, since the coefficient may be new.
+    ///
+    /// HiGHS warns when it treats a tiny nonzero value as zero, which can
+    /// remove an existing entry. It also warns when you set an absent entry
+    /// to zero. These warnings apply only to the edit and do not carry over
+    /// to the next solve.
+    Status tryChangeCoefficient(size_t row, size_t col, double value) @trusted @nogc
+    {
+        import std.math : isFinite;
+        auto status = ready();
+        if (!status.ok) return status;
+        if (row >= state.rows || col >= state.cols || !isFinite(value))
+            return invalid("Invalid matrix position or coefficient");
+        if (value != 0 && !canAddEntry(native!(c.Highs_getNumNz)(state.handle)))
+            return invalid("No room for another matrix entry");
+        return nativeStatus(native!(c.Highs_changeCoeff)(state.handle,
+            cast(Index) row, cast(Index) col, value), "Highs_changeCoeff");
+    }
+
+    /// Insert, replace or remove one constraint coefficient. Warnings return
+    /// normally. Use `tryChangeCoefficient` to detect them.
+    /// Throws: `HighsException` if `tryChangeCoefficient` fails.
+    void changeCoefficient(size_t row, size_t col, double value) @safe
+    {
+        tryChangeCoefficient(row, col, value).orThrow();
+    }
+
+    /// Replace the objective's constant term with a finite value.
+    /// This sets the offset itself, regardless of the previous offset.
+    Status tryChangeObjectiveOffset(double offset) @trusted @nogc
+    {
+        import std.math : isFinite;
+        auto status = ready();
+        if (!status.ok) return status;
+        if (!isFinite(offset)) return invalid("Nonfinite objective offset");
+        return nativeStatus(native!(c.Highs_changeObjectiveOffset)(state.handle, offset),
+            "Highs_changeObjectiveOffset");
+    }
+
+    /// Set the constant term in the objective.
+    /// Throws: `HighsException` if `tryChangeObjectiveOffset` fails.
+    void changeObjectiveOffset(double offset) @safe
+    {
+        tryChangeObjectiveOffset(offset).orThrow();
     }
 
     /// Switch a loaded linear or mixed-integer model between minimization and
@@ -814,6 +1061,86 @@ version (unittest)
     solver.changeRowBounds(0, 100, 100);
     auto infeasible = solver.solveInto(SolveBuffers(data[0 .. 2], data[2 .. 5]));
     assert(!infeasible.hasPrimal && abs(data[0] - 0.5) < 1e-8);
+}
+
+@safe unittest
+{
+    auto solver = Solver.create();
+    assert(solver.tryChangeColCosts(0, null).code == Code.invalidState);
+    solver.load(LinearProgram([1, 1, 1, 1], [0, 0, 0, 0], [10, 10, 10, 10],
+        [0, 0, 0], [10, 10, 10], csr([0, 1, 2, 3], [0, 1, 3], [1, 1, 1])));
+    solver.changeColCosts(1, [-1, -2]);
+    solver.changeColBounds([0, 2], [1, 2], [5, 6]);
+    solver.changeRowBounds(1, [2, 3], [4, 6]);
+    auto first = solver.solve();
+    assert(first.hasPrimal && first.colValue == [1, 4, 6, 3] && first.objective == -12);
+
+    solver.changeColCosts([0, 3], [-3, -4]);
+    solver.changeColBounds(1, [0, 0], [3, 4]);
+    solver.changeRowBounds([0, 2], [0, 0], [3, 5]);
+    auto next = solver.solve();
+    assert(next.hasPrimal && next.colValue == [3, 3, 4, 5] && next.objective == -40);
+    assert(first.colValue == [1, 4, 6, 3]);
+    assertThrown!HighsException(solver.changeColCosts([1, 1], [4, 3]));
+    assertThrown!HighsException(solver.changeRowBounds(2, [0, 0], [3, 4]));
+    solver.close();
+    assert(solver.tryChangeColBounds([0], [0], [1]).code == Code.invalidState);
+}
+
+// Borrow stack arrays only during the call. All six paths must compile without the GC.
+@safe @nogc unittest
+{
+    auto owner = Solver.tryCreate();
+    assert(owner.status.ok);
+    double[3] cost = [1, 1, 1], lo = 0, hi = 10, x;
+    Index[4] starts = [0, 1, 2, 3];
+    Index[3] rows = [0, 1, 2];
+    auto loaded = owner.value.tryLoad(LinearProgram(cost[], lo[], hi[], lo[], hi[],
+        csc(starts[], rows[], cost[])));
+    assert(loaded.ok);
+    Index[2] selected = [0, 2];
+    double[2] price = [-2, -3], lower = 1, upper = [3, 4];
+    auto a = owner.value.tryChangeColCosts(1, price[]);
+    auto b = owner.value.tryChangeColCosts(selected[], price[]);
+    auto c1 = owner.value.tryChangeColBounds(1, lower[], upper[]);
+    auto d = owner.value.tryChangeColBounds(selected[], lower[], upper[]);
+    auto e = owner.value.tryChangeRowBounds(1, lower[], upper[]);
+    auto f = owner.value.tryChangeRowBounds(selected[], lower[], upper[]);
+    assert(a.ok && b.ok && c1.ok && d.ok && e.ok && f.ok);
+    assert(price[1] == -3 && upper[1] == 4 && selected[1] == 2);
+    selected[] = 0;
+    price[] = lower[] = upper[] = 0;
+    auto result = owner.value.trySolveInto(SolveBuffers(x[]));
+    assert(result.status.ok && result.value.hasPrimal);
+    assert(x[0] == 3 && x[1] == 3 && x[2] == 4 && result.value.objective == -24);
+}
+
+@safe unittest
+{
+    auto solver = Solver.create();
+    assert(solver.tryChangeCoefficient(0, 0, 1).code == Code.invalidState);
+    solver.load(LinearProgram([1, 3], [0, 0], [4, 5], [6], [double.infinity],
+        csr([0, 1], [1], [1]), offset: 3));
+    solver.changeCoefficient(0, 0, 2);
+    auto original = solver.solve();
+    assert(original.hasPrimal && original.objective == 6 && original.colValue == [3, 0]);
+    solver.changeCoefficient(0, 0, 1);
+    solver.changeObjectiveOffset(-1);
+    auto revised = solver.solve();
+    assert(revised.hasPrimal && revised.objective == 9 && revised.colValue == [4, 2]);
+    solver.changeObjectiveOffset(4);
+    assert(solver.solve().objective == 14);
+    solver.changeCoefficient(0, 0, 0);
+    assert(solver.solve().modelStatus == ModelStatus.infeasible);
+    auto tiny = solver.tryChangeCoefficient(0, 0, 1e-12);
+    assert(tiny.code == Code.warning && tiny.detail == "Highs_changeCoeff");
+    assert(solver.solve().modelStatus == ModelStatus.infeasible);
+    auto large = solver.tryChangeCoefficient(0, 0, 1e25);
+    assert(large.code == Code.nativeError && large.detail == "Highs_changeCoeff");
+    assert(original.objective == 6 && original.colValue == [3, 0]);
+    solver.close();
+    assert(solver.tryChangeObjectiveOffset(1).code == Code.invalidState);
+    assertThrown!HighsException(solver.changeObjectiveOffset(1));
 }
 
 // The caller can reuse all three CSR arrays immediately after loading.

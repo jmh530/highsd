@@ -172,9 +172,15 @@ reusable `Solver`.
 | Change variable bounds | `s.tryChangeColBounds(j, lo, hi)` | `s.changeColBounds(j, lo, hi)` |
 | Change constraint bounds | `s.tryChangeRowBounds(i, lo, hi)` | `s.changeRowBounds(i, lo, hi)` |
 | Change a linear cost | `s.tryChangeColCost(j, cost)` | `s.changeColCost(j, cost)` |
+| Change several linear costs | `s.tryChangeColCosts(cols, costs)` | `s.changeColCosts(cols, costs)` |
+| Edit a constraint coefficient | `s.tryChangeCoefficient(i, j, a)` | `s.changeCoefficient(i, j, a)` |
+| Replace the objective constant | `s.tryChangeObjectiveOffset(offset)` | `s.changeObjectiveOffset(offset)` |
 | Change direction | `s.tryChangeSense(sense)` | `s.changeSense(sense)` |
 | Set an option | `s.trySetOption(option, value)` | `s.setOption(option, value)` |
 | Control presolve | `s.trySetPresolve("off")` | `s.setPresolve("off")` |
+
+See [batch updates](#update-several-costs-or-bounds) for the range and
+index arguments accepted by the cost and bound methods.
 
 ### Did the call succeed?
 
@@ -252,18 +258,85 @@ A model borrows its arrays. Keep them alive and unchanged while the model
 is in use. HiGHS [copies the data during loading](https://github.com/ERGO-Code/HiGHS/blob/v1.16.1/highs/lp_data/Highs.cpp).
 Once `load` returns, changing your arrays has no effect on the loaded
 model. Use the solver's change methods to update it. Row and column
-indices start at zero.
+indices start at zero. Batch changes, `changeCoefficient` and
+`changeObjectiveOffset` require the development checkout after 0.2.0.
 
 - `changeColBounds` and `changeRowBounds` replace both endpoints. To
   change only one, pass the other endpoint again.
-- `changeColCost` changes one linear cost, leaving any quadratic terms intact.
+- `changeColCost` changes one linear cost. Use `changeColCosts` for several.
+  Neither method changes the quadratic terms.
 - `changeSense` switches a linear or mixed-integer model between
   minimization and maximization.
-- Call `load` again to change the matrix, Hessian, offset or variable types.
-  You can also replace the entire model with one of a different size or kind.
+- `changeObjectiveOffset` replaces the constant term in the objective.
+  For example, if the old offset is 3, `changeObjectiveOffset(5)` raises
+  the objective by 2 at every feasible point.
+- `changeCoefficient(row, col, value)` inserts or replaces one constraint
+  coefficient. Use zero to remove an existing entry.
+- Call `load` again to change the dimensions, Hessian or variable types.
+  Inserting or removing many entries can involve repeated shifts of the
+  sparse arrays. Consider loading a revised matrix in one call instead.
 
 If validation rejects a replacement, the previous model remains usable.
 If the native load itself fails, load a model successfully before solving again.
+
+**Coefficient warnings.** HiGHS 1.16.1 treats a sufficiently small nonzero
+value as zero. It warns when this removes an existing entry or leaves an
+absent entry unchanged. Setting an already absent entry to exactly zero
+also gives a warning. Check `tryChangeCoefficient(...).code` for `Code.warning`
+at the time of the edit. The throwing form returns normally on a warning,
+and the warning does not carry over to `SolveInfo.warning` on the next solve.
+
+### Update several costs or bounds
+
+For consecutive entries, give the first index and a slice of values.
+For nonconsecutive entries, give a slice of strictly increasing `Index`
+values. Each value corresponds to the index at the same position.
+
+```d
+import highsd;
+
+void main() @safe
+{
+    auto solver = Solver.create();
+    solver.load(LinearProgram([1, 1, 1], [0, 0, 0], [5, 5, 5],
+        null, null, csr([0], null, null)));
+
+    solver.changeColCosts(1, [-1, -2]);                // Columns 1 and 2
+    solver.changeColBounds([0, 2], [1, 0], [5, 3]);   // 1 ≤ x₀ ≤ 5 and 0 ≤ x₂ ≤ 3
+    auto result = solver.solve();
+    assert(result.hasPrimal && result.colValue == [1, 5, 3]);
+}
+```
+
+`changeRowBounds` takes the same arguments as `changeColBounds`.
+Supply equal-length lower and upper slices. An empty batch succeeds on a
+loaded model if its start is between zero and the row or column count,
+inclusive, or its index slice is also empty.
+
+Keep the aligned slices alive and unchanged during the call. You can reuse
+them immediately afterward. The checked methods validate the whole batch
+before passing it to HiGHS in one call. Invalid input leaves the model
+unchanged. If HiGHS itself reports an error, reload the model before
+relying on its contents. Use `tryChangeColCosts`, `tryChangeColBounds` or
+`tryChangeRowBounds` to inspect the returned status, including warnings.
+
+### Bound setter delegates
+
+Direct calls such as `solver.changeColBounds(0, 1, 2)` still work. If you
+used `auto update = &solver.changeColBounds;` in 0.2.x, the compiler now
+needs a delegate type to select the scalar overload. For example, with a
+loaded `solver`, you can bind a throwing setter and a checked setter.
+
+```d
+scope void delegate(size_t, double, double) @safe update = &solver.changeColBounds;
+scope Status delegate(size_t, double, double) @safe @nogc check = &solver.tryChangeRowBounds;
+
+update(0, 1, 2);
+check(0, 1, 2).orThrow();
+```
+
+The same signatures work for rows and columns. Each delegate refers to the
+original solver. Use it before moving or closing that solver.
 
 ### Who owns the results?
 
@@ -413,6 +486,7 @@ dub run --root=tests/consumer --build=release --compiler=dmd --skip-registry=all
 dub run --root=example --compiler=dmd --skip-registry=all
 dub run --root=example/buffers --compiler=dmd --skip-registry=all
 dub run --root=benchmarks/repeated --build=release --compiler=dmd --skip-registry=all
+dub run --root=benchmarks/updates --build=release --compiler=dmd --skip-registry=all
 dub build --build=docs --compiler=dmd --skip-registry=all
 ```
 
@@ -438,8 +512,9 @@ lib directory and run `tests/consumer/build/highsd-consumer --expect-mismatch`.
 
 The [repeated-solve benchmark](../benchmarks/README.md) compares owned
 snapshots and caller buffers. It checks all four vectors and rejects D GC
-allocations on the caller path. See the [release checklist](0.2.0.md)
-for native sanitizer checks.
+allocations on the caller path. The [update benchmark](../benchmarks/README.md#updating-a-loaded-model)
+compares single edits, batch edits and model replacement. See the
+[release checklist](0.2.0.md) for native sanitizer checks.
 
 ### Test a versioned dependency
 

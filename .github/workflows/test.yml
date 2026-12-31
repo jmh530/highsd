@@ -79,4 +79,5 @@ jobs:
           dub run --root=example --compiler="$env:DC" --skip-registry=all
           dub run --root=example/buffers --compiler="$env:DC" --skip-registry=all
           dub run --root=benchmarks/repeated --build=release --compiler="$env:DC" --skip-registry=all
+          dub run --root=benchmarks/updates --build=release --compiler="$env:DC" --skip-registry=all
           dub build --build=docs --compiler="$env:DC" --skip-registry=all

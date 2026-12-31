@@ -61,6 +61,101 @@ private void checkSparseFormats() @safe
         "Failed to restore CSC model");
 }
 
+private void checkCoefficientWarnings() @safe
+{
+    auto solver = Solver.create();
+    solver.load(LinearProgram([1], [0], [2], [1], [2], csc([0, 1], [0], [1])));
+    auto original = solver.solve();
+    enforce(original.hasPrimal && original.objective == 1, "Initial constraint");
+
+    auto removed = solver.tryChangeCoefficient(0, 0, 1e-12);
+    enforce(removed.code == Code.warning && removed.detail == "Highs_changeCoeff",
+        "Missing warning for removal of an existing coefficient");
+    auto afterRemoval = solver.solve();
+    enforce(afterRemoval.modelStatus == ModelStatus.infeasible && !afterRemoval.warning,
+        "Expected an infeasible empty row without a solve warning");
+
+    auto absent = solver.tryChangeCoefficient(0, 0, 0);
+    enforce(absent.code == Code.warning && absent.detail == "Highs_changeCoeff",
+        "Missing warning for zeroing an absent coefficient");
+    auto afterZero = solver.solve();
+    enforce(afterZero.modelStatus == ModelStatus.infeasible && !afterZero.warning,
+        "Zeroing an absent coefficient changed the outcome or leaked a warning");
+}
+
+private void checkBatchEdits() @safe
+{
+    auto solver = Solver.create();
+    solver.load(LinearProgram([1, 2, 3], [0, 0, 0], [1, 1, 1], [0, 0], [1, 1],
+        csc([0, 1, 3, 4], [0, 0, 1, 1], [1, 1, 1, 1]), Sense.maximize,
+        integrality: [VariableType.integer, VariableType.integer, VariableType.integer]));
+    auto original = solver.solve();
+    enforce(original.hasPrimal && original.objective == 4, "Initial binary objective");
+    enforce(solver.tryChangeColCosts(3, null).ok &&
+        solver.tryChangeRowBounds(2, null, null).ok &&
+        solver.tryChangeColBounds(null, null, null).ok, "Empty updates");
+    foreach (status; [
+        solver.tryChangeColCosts(size_t.max, null),
+        solver.tryChangeColBounds(size_t.max, [0], [1]),
+        solver.tryChangeRowBounds(1, [0, 0], [1, 1]),
+        solver.tryChangeColCosts(2, [1, 1]),
+        solver.tryChangeColBounds(0, [0], [1, 1]),
+        solver.tryChangeColCosts([0], [0, 1]),
+        solver.tryChangeRowBounds([0, 0], [0, 0], [0, 1]),
+        solver.tryChangeColCosts([2, 0], [0, 1]),
+        solver.tryChangeColBounds([-1], [0], [1]),
+        solver.tryChangeRowBounds([0, 2], [0, 0], [0, 1]),
+        solver.tryChangeColCosts([0, Index.max], [0, 1]),
+        solver.tryChangeColCosts(0, [99, double.nan]),
+        solver.tryChangeColCosts([0, 2], [99, double.infinity]),
+        solver.tryChangeColBounds([0, 2], [0, 2], [0, 1]),
+        solver.tryChangeRowBounds(0, [0, double.nan], [0, 1])])
+        enforce(status.code == Code.invalidArgument, "Invalid batch accepted");
+    auto unchanged = solver.solve();
+    enforce(unchanged.hasPrimal && unchanged.objective == 4 &&
+        unchanged.colValue == original.colValue, "Partial batch applied");
+
+    solver.changeColCosts([0, 2], [3, 4]);
+    solver.changeRowBounds(0, [0, 0], [2, 2]);
+    solver.changeColBounds([0, 2], [0, 0], [0, 1]);
+    auto revised = solver.solve();
+    enforce(revised.hasPrimal && !revised.hasDual && revised.objective == 6 &&
+        revised.colValue == [0, 1, 1], "Binary batch update");
+    solver.changeCoefficient(1, 2, 2);
+    solver.changeObjectiveOffset(3);
+    auto finalMip = solver.solve();
+    enforce(finalMip.hasPrimal && finalMip.objective == 7 && finalMip.mipDualBound == 7 &&
+        finalMip.colValue == [0, 0, 1], "Revised MIP objective or bound");
+}
+
+private void checkQuadraticEdits() @safe
+{
+    auto solver = Solver.create();
+    auto lp = LinearProgram([-1, -1], [0, 0], [4, 4], [0], [4],
+        csc([0, 1, 1], [0], [1]), offset: -2);
+    solver.load(QuadraticProgram(lp, csc([0, 1, 2], [0, 1], [2, 2])));
+    auto original = solver.solve();
+    enforce(original.hasPrimal && abs(original.objective + 2.5) < 1e-6, "Initial QP");
+    solver.changeColCosts(0, [-4, -6]);
+    solver.changeRowBounds([0], [0], [2]);
+    solver.changeCoefficient(0, 1, 2);
+    solver.changeObjectiveOffset(5);
+    foreach (status; [
+        solver.tryChangeCoefficient(size_t.max, 0, 1),
+        solver.tryChangeCoefficient(0, 2, 1),
+        solver.tryChangeCoefficient(0, 0, double.nan),
+        solver.tryChangeCoefficient(0, 1, -double.infinity),
+        solver.tryChangeObjectiveOffset(double.infinity),
+        solver.tryChangeObjectiveOffset(double.nan)])
+        enforce(status.code == Code.invalidArgument, "Invalid model edit accepted");
+    // Project (2, 3) onto x + 2y = 2.
+    double[2] point;
+    auto result = solver.solveInto(SolveBuffers(point[]));
+    enforce(result.modelStatus == ModelStatus.optimal && result.hasPrimal &&
+        abs(result.objective + 0.8) < 1e-6 &&
+        abs(point[0] - 0.8) < 1e-6 && abs(point[1] - 0.6) < 1e-6, "Revised QP");
+}
+
 private void checkReuse() @safe
 {
     import core.lifetime : move;
@@ -141,9 +236,21 @@ void main(string[] args)
     }
     checkLp();
     checkSparseFormats();
+    checkCoefficientWarnings();
+    checkBatchEdits();
+    checkQuadraticEdits();
     checkReuse();
     checkLimit();
     static assert(is(Index == c.HighsInt));
+    static assert(__traits(compiles, () @safe {
+        Solver solver;
+        alias SetBounds = void delegate(size_t, double, double) @safe;
+        alias TrySetBounds = Status delegate(size_t, double, double) @safe @nogc;
+        scope SetBounds col = &solver.changeColBounds;
+        scope SetBounds row = &solver.changeRowBounds;
+        scope TrySetBounds tryCol = &solver.tryChangeColBounds;
+        scope TrySetBounds tryRow = &solver.tryChangeRowBounds;
+    }));
     static assert(!__traits(compiles, Solver(cast(void*) 1)));
     static assert(!__traits(compiles, () @safe { Solver s; auto state = s.tupleof[0]; }));
     static assert(!__traits(compiles, () @safe { Solver s; s.tupleof[1] = null; }));

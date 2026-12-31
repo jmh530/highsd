@@ -1,0 +1,5 @@
+{
+    "name": "highsd-updates",
+    "targetPath": "build",
+    "dependencies": {"highsd": {"path": "../.."}}
+}

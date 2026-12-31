@@ -213,6 +213,13 @@ private bool fits(size_t n) @safe pure nothrow @nogc
     return n < Index.max && n < size_t.max / double.sizeof;
 }
 
+// An edit may insert an entry. Reserve room before HiGHS increments
+// its signed count or resizes either of the native arrays.
+package bool canAddEntry(Index count) @safe pure nothrow @nogc
+{
+    return count >= 0 && count < size_t.max && fits(cast(size_t) count + 1);
+}
+
 package bool aligned(T)(scope T[] data) @trusted pure nothrow @nogc
 {
     return !data.length || cast(size_t) data.ptr % T.alignof == 0;
@@ -311,6 +318,9 @@ Status validate(scope const QuadraticProgram model) @safe pure nothrow @nogc
 @safe pure nothrow @nogc unittest
 {
     assert(!fits(Index.max));
+    assert(canAddEntry(0) && !canAddEntry(-1));
+    assert(!canAddEntry(Index.max) && !canAddEntry(Index.max - 1));
+    static if (Index.sizeof < size_t.sizeof) assert(canAddEntry(Index.max - 2));
     assert(!fits(size_t.max / double.sizeof));
     static if (Index.sizeof < size_t.sizeof) assert(fits(Index.max - 1));
     assert(!validBounds(double.nan, 1));

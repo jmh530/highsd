@@ -132,6 +132,11 @@ A local solver closes automatically at scope exit. The
 [supplier example](docs/guide.md#example-with-two-suppliers) shows how to
 reuse stack arrays and handle an infeasible order in the same loop.
 
+The development checkout also supports [batch changes to costs and bounds](docs/guide.md#update-several-costs-or-bounds).
+Use a starting index for consecutive entries or an index slice for selected
+rows or columns. You can also edit one constraint coefficient or replace
+the objective offset without reloading the model.
+
 ## Check the outcome
 
 `solve` throws `HighsException` for invalid input, a detected library
