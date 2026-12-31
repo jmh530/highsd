@@ -3,6 +3,10 @@
 [![Tests on master](https://github.com/jmh530/highsd/actions/workflows/test.yml/badge.svg?branch=master&event=push)](https://github.com/jmh530/highsd/actions/workflows/test.yml?query=branch%3Amaster)
 [![DUB version](https://img.shields.io/dub/v/highsd.svg)](https://code.dlang.org/packages/highsd)
 
+**[Documentation website](https://jmh530.github.io/highsd/)** ·
+[Installation guide](docs/native.md) ·
+[API reference](https://jmh530.github.io/highsd/highsd.html)
+
 Solve linear programs, mixed-integer linear programs and continuous convex
 quadratic programs in D with [HiGHS](https://highs.dev/). Describe a model with
 D arrays, solve it once or update it between solves. The wrapper uses Phobos
@@ -10,9 +14,10 @@ and imports the installed HiGHS C header directly through ImportC.
 
 [Build and run](#build-and-run) · [Reuse a solver](#modify-and-solve-again) ·
 [Results and errors](#check-the-outcome) · [Model and solver guide](docs/guide.md) ·
-[API reference](docs/guide.md#api-reference) · [Changelog](CHANGELOG.md)
+[Changelog](CHANGELOG.md)
 
-To search the guides and API together, [build the documentation site](site/README.md).
+The website is built from `master` and may include changes since the latest
+release. [Build a local preview](site/README.md) to match your checkout.
 
 ## A first solve
 

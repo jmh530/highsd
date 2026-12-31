@@ -1,7 +1,7 @@
 {
     "name": "highsd",
     "description": "Solve linear, mixed-integer linear and continuous convex quadratic programs in D with HiGHS",
-    "homepage": "https://github.com/jmh530/highsd",
+    "homepage": "https://jmh530.github.io/highsd/",
     "authors": ["John Michael Hall (maintainer)"],
     "copyright": "Copyright (c) 2026 highsd contributors, to the extent they hold copyright in their original contributions.",
     "license": "MIT",
