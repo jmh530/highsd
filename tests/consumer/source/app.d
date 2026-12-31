@@ -61,6 +61,46 @@ private void checkSparseFormats() @safe
         "Failed to restore CSC model");
 }
 
+private void checkBatchEdits() @safe
+{
+    auto solver = Solver.create();
+    solver.load(LinearProgram([1, 2, 3], [0, 0, 0], [1, 1, 1], [0, 0], [1, 1],
+        csc([0, 1, 3, 4], [0, 0, 1, 1], [1, 1, 1, 1]), Sense.maximize,
+        integrality: [VariableType.integer, VariableType.integer, VariableType.integer]));
+    auto original = solver.solve();
+    enforce(original.hasPrimal && original.objective == 4, "Initial binary objective");
+    enforce(solver.tryChangeColCosts(3, null).ok &&
+        solver.tryChangeRowBounds(2, null, null).ok &&
+        solver.tryChangeColBounds(null, null, null).ok, "Empty updates");
+    foreach (status; [
+        solver.tryChangeColCosts(size_t.max, null),
+        solver.tryChangeColBounds(size_t.max, [0], [1]),
+        solver.tryChangeRowBounds(1, [0, 0], [1, 1]),
+        solver.tryChangeColCosts(2, [1, 1]),
+        solver.tryChangeColBounds(0, [0], [1, 1]),
+        solver.tryChangeColCosts([0], [0, 1]),
+        solver.tryChangeRowBounds([0, 0], [0, 0], [0, 1]),
+        solver.tryChangeColCosts([2, 0], [0, 1]),
+        solver.tryChangeColBounds([-1], [0], [1]),
+        solver.tryChangeRowBounds([0, 2], [0, 0], [0, 1]),
+        solver.tryChangeColCosts([0, Index.max], [0, 1]),
+        solver.tryChangeColCosts(0, [99, double.nan]),
+        solver.tryChangeColCosts([0, 2], [99, double.infinity]),
+        solver.tryChangeColBounds([0, 2], [0, 2], [0, 1]),
+        solver.tryChangeRowBounds(0, [0, double.nan], [0, 1])])
+        enforce(status.code == Code.invalidArgument, "Invalid batch accepted");
+    auto unchanged = solver.solve();
+    enforce(unchanged.hasPrimal && unchanged.objective == 4 &&
+        unchanged.colValue == original.colValue, "Partial batch applied");
+
+    solver.changeColCosts([0, 2], [3, 4]);
+    solver.changeRowBounds(0, [0, 0], [2, 2]);
+    solver.changeColBounds([0, 2], [0, 0], [0, 1]);
+    auto revised = solver.solve();
+    enforce(revised.hasPrimal && !revised.hasDual && revised.objective == 6 &&
+        revised.colValue == [0, 1, 1], "Binary batch update");
+}
+
 private void checkReuse() @safe
 {
     import core.lifetime : move;
@@ -141,6 +181,7 @@ void main(string[] args)
     }
     checkLp();
     checkSparseFormats();
+    checkBatchEdits();
     checkReuse();
     checkLimit();
     static assert(is(Index == c.HighsInt));

@@ -256,7 +256,8 @@ indices start at zero.
 
 - `changeColBounds` and `changeRowBounds` replace both endpoints. To
   change only one, pass the other endpoint again.
-- `changeColCost` changes one linear cost, leaving any quadratic terms intact.
+- `changeColCost` changes one linear cost. Use `changeColCosts` for several.
+  Neither method changes the quadratic terms.
 - `changeSense` switches a linear or mixed-integer model between
   minimization and maximization.
 - Call `load` again to change the matrix, Hessian, offset or variable types.
@@ -264,6 +265,40 @@ indices start at zero.
 
 If validation rejects a replacement, the previous model remains usable.
 If the native load itself fails, load a model successfully before solving again.
+
+### Update several costs or bounds
+
+For consecutive entries, give the first index and a slice of values.
+For nonconsecutive entries, give a slice of strictly increasing `Index`
+values. Each value corresponds to the index at the same position.
+
+```d
+import highsd;
+
+void main() @safe
+{
+    auto solver = Solver.create();
+    solver.load(LinearProgram([1, 1, 1], [0, 0, 0], [5, 5, 5],
+        null, null, csr([0], null, null)));
+
+    solver.changeColCosts(1, [-1, -2]);                // Columns 1 and 2
+    solver.changeColBounds([0, 2], [1, 0], [5, 3]);   // 1 ≤ x₀ ≤ 5 and 0 ≤ x₂ ≤ 3
+    auto result = solver.solve();
+    assert(result.hasPrimal && result.colValue == [1, 5, 3]);
+}
+```
+
+`changeRowBounds` takes the same arguments as `changeColBounds`.
+Supply equal-length lower and upper slices. An empty batch succeeds on a
+loaded model if its start is between zero and the row or column count,
+inclusive, or its index slice is also empty.
+
+Keep the aligned slices alive and unchanged during the call. You can reuse
+them immediately afterward. The checked methods validate the whole batch
+before passing it to HiGHS in one call. Invalid input leaves the model
+unchanged. If HiGHS itself reports an error, reload the model before
+relying on its contents. Use `tryChangeColCosts`, `tryChangeColBounds` or
+`tryChangeRowBounds` to inspect the returned status, including warnings.
 
 ### Who owns the results?
 
