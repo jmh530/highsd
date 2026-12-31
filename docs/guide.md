@@ -3,10 +3,15 @@
 [First solve](../README.md#a-first-solve) · [Native setup](native.md) ·
 [API reference](#api-reference) · [Verification](#verification)
 
-Jump to [sparse matrices](#building-the-constraint-matrix),
-[integer variables](#integer-variables), [quadratic objectives](#quadratic-objective),
-[results and errors](#operations-and-outcomes), [repeated solves](#reuse-and-storage)
-or [options](#options).
+- **Describe a problem** with [sparse matrices](#building-the-constraint-matrix),
+  [integer variables](#integer-variables) or a [quadratic objective](#quadratic-objective).
+- **Read the result** by checking [API errors and warnings](#did-the-call-succeed)
+  and [what HiGHS found](#what-did-highs-find).
+- **Solve related problems** with [one solver](#reuse-and-storage),
+  [batch updates](#update-several-costs-or-bounds) and [options](#options).
+- **Reuse memory** with [caller-provided buffers](#reuse-a-variable-buffer).
+  The [two-supplier example](#example-with-two-suppliers) shows how to
+  handle a mix of feasible and infeasible orders.
 
 ## Model inputs
 
@@ -448,6 +453,12 @@ Presolve simplifies the model before optimization. Use `setPresolve` or
 The strings are case-sensitive and embedded NULs are rejected.
 
 ## API reference
+
+Start with [highsd](../source/highsd/package.d) for a one-shot solve.
+[highsd.model](../source/highsd/model.d) describes the input arrays and
+[highsd.solver](../source/highsd/solver.d) lists the operations on a loaded
+model. Use [highsd.result](../source/highsd/result.d) to interpret the
+solution and [highsd.status](../source/highsd/status.d) for API errors.
 
 After [native setup](native.md), run this command from the highsd checkout.
 

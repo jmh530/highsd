@@ -6,6 +6,13 @@
 /// returns a fresh snapshot. Use $(LINK2 #Solver.solveInto, solveInto)
 /// to write selected vectors into your own arrays.
 ///
+/// Between solves, use $(LINK2 #Solver.changeColCosts, changeColCosts),
+/// $(LINK2 #Solver.changeColBounds, changeColBounds) or
+/// $(LINK2 #Solver.changeRowBounds, changeRowBounds) to update a range or
+/// a selection of variables or constraints. Indices start at zero.
+/// To edit one entry in the constraint matrix, use
+/// $(LINK2 #Solver.changeCoefficient, changeCoefficient).
+///
 /// The `try` forms report errors through $(LINK2 status.html#Status, Status)
 /// or $(LINK2 status.html#Checked, Checked!T). The other forms raise
 /// `HighsException` for the same failures.
