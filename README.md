@@ -73,18 +73,19 @@ following contents.
 ```json
 {
     "name": "first-solve",
-    "dependencies": {"highsd": "~>0.2.0"}
+    "dependencies": {"highsd": "~>0.3.0"}
 }
 ```
 
 In the `first-solve` directory, use `dub run --compiler=dmd` or
-`dub run --compiler=ldc2`. DUB downloads a 0.2.x release. The program prints
+`dub run --compiler=ldc2`. DUB downloads a 0.3.x release. The program prints
 `5.75 at [0.5, 2.25]`.
 
-If you use `~>0.1.0`, change the dependency to `~>0.2.0` and run
-`dub upgrade highsd`. Existing `csc` calls still work. If your code reads
-sparse arrays directly, review the [layout check](docs/guide.md#building-the-constraint-matrix)
-before accepting CSR input.
+To upgrade from 0.2.x, change the dependency to `~>0.3.0` and run
+`dub upgrade highsd`. Direct calls to the bound setters still work.
+If you take a [delegate to a bound setter](docs/guide.md#bound-setter-delegates),
+specify its type. If you are upgrading from 0.1.x, also review the
+[sparse layout changes](docs/guide.md#building-the-constraint-matrix).
 
 ### Run the repository example
 
@@ -97,7 +98,7 @@ dub run --root=example --compiler=dmd --skip-registry=all
 ```
 
 To use the checkout in `first-solve`, put the two directories side by side.
-In `first-solve/dub.json`, replace `"~>0.2.0"` with `{"path": "../highsd"}`.
+In `first-solve/dub.json`, replace `"~>0.3.0"` with `{"path": "../highsd"}`.
 If you already ran the example with the registry package, DUB can keep using
 the version recorded in `dub.selections.json`. Run these commands from
 `first-solve` to refresh the selection for highsd and try the local code.
@@ -132,7 +133,8 @@ A local solver closes automatically at scope exit. The
 [supplier example](docs/guide.md#example-with-two-suppliers) shows how to
 reuse stack arrays and handle an infeasible order in the same loop.
 
-The development checkout also supports [batch changes to costs and bounds](docs/guide.md#update-several-costs-or-bounds).
+To [update several costs or bounds](docs/guide.md#update-several-costs-or-bounds),
+pass the new values as slices.
 Use a starting index for consecutive entries or an index slice for selected
 rows or columns. You can also edit one constraint coefficient or replace
 the objective offset without reloading the model.
@@ -204,7 +206,7 @@ works with DMD and LDC. DUB links the Microsoft stdio library before HiGHS.
 macOS, GDC, static linking and other HiGHS releases are unverified. There
 is no mixed-integer QP support. See [development checks](docs/guide.md#verification),
 [repeated-solve benchmark](benchmarks/README.md) and the
-[0.2.0 release checklist](docs/0.2.0.md).
+[0.3.0 release checklist](docs/0.3.0.md).
 
 ## License
 
