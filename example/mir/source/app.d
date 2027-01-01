@@ -70,7 +70,7 @@ void main() @safe
     // A request for seven units exceeds capacity. No new quantities are available.
     solver.changeRowBounds(0, 7, 7);
     double[1] total = [-1];
-    auto buffers = solveBuffers(colValue: quantities[1], rowValue: total[]);
+    auto buffers = solveBuffers(rowValue: total[], colValue: quantities[1]);
     auto missing = solver.solveInto(buffers);
     enforce(missing.modelStatus == ModelStatus.infeasible && !missing.hasPrimal);
     enforce(entries == [4.0, 1, 7, 3, 2, 11] && total[0] == -1);
@@ -162,6 +162,12 @@ void main() @safe
     assert(dual[0] == 1 && reduced[0] == 0 && reduced[1] == 2);
     auto onlyDual = solveBuffers(rowDual: dual[].sliced);
     assert(onlyDual.rowDual is dual[] && onlyDual.colValue is null);
+    auto selected = solveBuffers(rowDual: dual[].sliced, colValue: x[]);
+    assert(selected.colValue is x[] && selected.rowDual is dual[]);
+    assert(selected.rowValue is null && selected.colDual is null);
+    auto reversed = solveBuffers(colDual: reduced[].sliced, colValue: x[].sliced);
+    assert(reversed.colValue is x[] && reversed.colDual is reduced[]);
+    assert(reversed.rowValue is null && reversed.rowDual is null);
     auto overlap = solveBuffers(colValue: x[], rowValue: x[0 .. 1].sliced);
     assert(owner.value.trySolveInto(overlap).status.code == Code.invalidArgument);
     static assert(!__traits(compiles, solveBuffers(prices[].sliced)));

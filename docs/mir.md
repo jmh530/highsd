@@ -84,13 +84,13 @@ When mixing Mir bounds with D literals, write `[0.0, 0]` so D infers
 `array[]` to borrow its storage.
 
 To collect several vectors, replace the second `solveInto` call above
-with the following code. Keep named buffers in declaration order when
-skipping arguments so D can infer the types on all supported compilers.
+with the following code. You can name the buffers in any order and
+omit the ones you don't need.
 
 ```d
 double[1] activity, dual;
-auto buffers = solveBuffers(colValue: orders[1], rowValue: activity[],
-    rowDual: dual[].sliced);
+auto buffers = solveBuffers(rowDual: dual[].sliced, colValue: orders[1],
+    rowValue: activity[]);
 auto revised = solver.solveInto(buffers);
 if (revised.hasPrimal) writeln("Units ordered ", activity[0]);
 if (revised.hasDual) writeln("Demand dual ", dual[0]);

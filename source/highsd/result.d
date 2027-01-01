@@ -199,19 +199,19 @@ struct SolveBuffers
     assert(info.objective == 6);
 }
 
-// Older frontends evaluate skipped arguments during deduction, before the
-// corresponding type exists. Use null in that case. Once the type is known,
-// the default must also be valid for Mir vectors, which cannot accept null.
-
+// Deduce all four types from the arguments. Default template types can bind
+// too early when a later named argument precedes an omitted one. During
+// deduction an omitted value is null. Once the type is known its default
+// must also work for Mir vectors, which cannot accept null.
 /// Select output vectors using writable D slices or contiguous Mir vectors
 /// of doubles. Omit a vector to skip it. `SolveBuffers` describes the required
 /// lengths and alignment. Give the solver exclusive use during `solveInto`.
-/// When skipping arguments, supply the named buffers in declaration order.
-SolveBuffers solveBuffers(X = double[], R = double[], Y = double[], D = double[])(
+/// Named buffers can appear in any order.
+SolveBuffers solveBuffers(X, R, Y, D)(
     return scope X colValue = mixin(is(X) ? "X.init" : "null"),
     return scope R rowValue = mixin(is(R) ? "R.init" : "null"),
     return scope Y colDual = mixin(is(Y) ? "Y.init" : "null"),
-    return scope D rowDual = D.init)
+    return scope D rowDual = mixin(is(D) ? "D.init" : "null"))
     @safe pure nothrow @nogc
     if (isVector!(X, double) && isVector!(R, double) &&
         isVector!(Y, double) && isVector!(D, double))
@@ -226,7 +226,8 @@ SolveBuffers solveBuffers(X = double[], R = double[], Y = double[], D = double[]
     import highsd;
     double[2] x;
     double[1] dual;
-    auto buffers = solveBuffers(colValue: x[], rowDual: dual[]);
+    auto buffers = solveBuffers(rowDual: dual[], colValue: x[]);
     assert(buffers.colValue is x[] && buffers.rowDual is dual[]);
     assert(buffers.rowValue is null && buffers.colDual is null);
+    assert(solveBuffers() == SolveBuffers.init);
 }
