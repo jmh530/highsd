@@ -209,8 +209,8 @@ stopping conditions and the rules for dual values.
   and limits. A new solver is quiet.
 - See [results and storage](docs/guide.md#who-owns-the-results) for when
   to read each array and which calls avoid D garbage collector allocations.
-- With this checkout, [pass a Mir vector](docs/mir.md) directly as the
-  objective costs or write variable values into a matrix row.
+- In this checkout, [mix D slices and Mir vectors](docs/mir.md) in
+  `linearProgram`, `csc`, `csr` and `solveBuffers`.
 
 Use `import highsd;` for the D interface. For direct access to the
 [HiGHS C API](https://ergo-code.github.io/HiGHS/dev/interfaces/c_api/),

@@ -14,6 +14,7 @@ module highsd.result;
 
 import c = highsd.raw;
 import highsd : Index;
+import highsd.model : isVector, vectorData;
 import core.attribute : mustuse;
 
 /// Mathematical outcome or stopping reason, separate from API success.
@@ -196,4 +197,36 @@ struct SolveBuffers
     auto info = solver.solveInto(SolveBuffers.init);
     assert(info.modelStatus == ModelStatus.optimal && info.hasPrimal);
     assert(info.objective == 6);
+}
+
+// Older frontends evaluate skipped arguments during deduction, before the
+// corresponding type exists. Use null in that case. Once the type is known,
+// the default must also be valid for Mir vectors, which cannot accept null.
+
+/// Select output vectors using writable D slices or contiguous Mir vectors
+/// of doubles. Omit a vector to skip it. `SolveBuffers` describes the required
+/// lengths and alignment. Give the solver exclusive use during `solveInto`.
+/// When skipping arguments, supply the named buffers in declaration order.
+SolveBuffers solveBuffers(X = double[], R = double[], Y = double[], D = double[])(
+    return scope X colValue = mixin(is(X) ? "X.init" : "null"),
+    return scope R rowValue = mixin(is(R) ? "R.init" : "null"),
+    return scope Y colDual = mixin(is(Y) ? "Y.init" : "null"),
+    return scope D rowDual = D.init)
+    @safe pure nothrow @nogc
+    if (isVector!(X, double) && isVector!(R, double) &&
+        isVector!(Y, double) && isVector!(D, double))
+{
+    return SolveBuffers(vectorData!double(colValue), vectorData!double(rowValue),
+        vectorData!double(colDual), vectorData!double(rowDual));
+}
+
+/// Request variable values and row duals in two separate arrays.
+@safe pure nothrow @nogc unittest
+{
+    import highsd;
+    double[2] x;
+    double[1] dual;
+    auto buffers = solveBuffers(colValue: x[], rowDual: dual[]);
+    assert(buffers.colValue is x[] && buffers.rowDual is dual[]);
+    assert(buffers.rowValue is null && buffers.colDual is null);
 }

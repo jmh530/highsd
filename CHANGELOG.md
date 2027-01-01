@@ -2,13 +2,15 @@
 
 ## Unreleased
 
-- Pass [contiguous Mir vectors](docs/mir.md) to `LinearProgram.fromMir`,
-  `changeColCosts` for consecutive columns and `solveInto` for variable
-  values. The checked calls accept the same vectors. Only applications
-  using Mir need to depend on it.
+- Use `linearProgram`, `quadraticProgram` and `solveBuffers` to build the
+  existing structs. Mix [contiguous Mir vectors and D slices](docs/mir.md)
+  in model inputs, sparse matrices and solution buffers. Mir is optional.
+- Pass Mir vectors directly to `changeColCosts` for consecutive columns
+  and `solveInto` for variable values. The checked calls accept the same vectors.
 - When taking a [delegate to `solveInto` or `trySolveInto`](docs/guide.md#reuse-a-variable-buffer),
   specify its type to select the `SolveBuffers` overload. Direct calls
-  with `SolveBuffers` still work as before.
+  with `SolveBuffers` still work as before. Function pointers to `csc`
+  and `csr` also need an explicit type to select the D slice overload.
 
 ## 0.3.1 (2026-12-31)
 

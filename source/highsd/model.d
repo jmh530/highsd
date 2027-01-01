@@ -30,6 +30,17 @@ package template isMirVector(V, T)
         enum isMirVector = false;
 }
 
+// Never slice a static array passed by value. It would be a local copy.
+package enum isVector(V, T) = is(V == typeof(null)) ||
+    (is(V == E[], E) && is(V : T[])) || isMirVector!(V, T);
+
+package T[] vectorData(T, V)(return scope V values) @safe pure nothrow @nogc
+    if (isVector!(V, T))
+{
+    static if (isMirVector!(V, T)) return values.field;
+    else return values;
+}
+
 /// Objective sense. The default is minimization.
 enum Sense : Index
 {
@@ -95,6 +106,25 @@ SparseMatrix csc(return scope const(Index)[] starts, return scope const(Index)[]
     assert(a.values[a.starts[2]] == 3);
 }
 
+/// Borrow a contiguous Mir coefficient vector, with D offsets and indices.
+SparseMatrix csc(V)(return scope const(Index)[] starts, return scope const(Index)[] indices,
+    return scope V values) @safe pure nothrow @nogc
+    if (isMirVector!(V, const(double)))
+{
+    return csc(starts, indices, values.field);
+}
+
+/// Mix D slices and contiguous Mir vectors. Use `Index` for both index vectors
+/// and `double` for coefficients. The same layout rules apply as for D arrays.
+SparseMatrix csc(S, I, V)(return scope S starts, return scope I indices,
+    return scope V values) @safe pure nothrow @nogc
+    if ((isMirVector!(S, const(Index)) || isMirVector!(I, const(Index))) &&
+        isVector!(S, const(Index)) && isVector!(I, const(Index)) && isVector!(V, const(double)))
+{
+    return csc(vectorData!(const(Index))(starts), vectorData!(const(Index))(indices),
+        vectorData!(const(double))(values));
+}
+
 /// Describe a constraint matrix by row without copying or validating its arrays.
 ///
 /// Params:
@@ -116,6 +146,25 @@ SparseMatrix csr(return scope const(Index)[] starts, return scope const(Index)[]
     auto a = csr([0, 2, 3], [0, 2, 0], [1, 3, 2]);
     assert(a.indices[a.starts[0] .. a.starts[1]] == [0, 2]);
     assert(a.values[a.starts[1]] == 2);
+}
+
+/// Borrow a contiguous Mir coefficient vector, with D offsets and indices.
+SparseMatrix csr(V)(return scope const(Index)[] starts, return scope const(Index)[] indices,
+    return scope V values) @safe pure nothrow @nogc
+    if (isMirVector!(V, const(double)))
+{
+    return csr(starts, indices, values.field);
+}
+
+/// Mix D slices and contiguous Mir vectors. Use `Index` for both index vectors
+/// and `double` for coefficients. The same layout rules apply as for D arrays.
+SparseMatrix csr(S, I, V)(return scope S starts, return scope I indices,
+    return scope V values) @safe pure nothrow @nogc
+    if ((isMirVector!(S, const(Index)) || isMirVector!(I, const(Index))) &&
+        isVector!(S, const(Index)) && isVector!(I, const(Index)) && isVector!(V, const(double)))
+{
+    return csr(vectorData!(const(Index))(starts), vectorData!(const(Index))(indices),
+        vectorData!(const(double))(values));
 }
 
 /// The values a variable may take within its bounds. For a binary variable,
@@ -161,21 +210,6 @@ struct LinearProgram
     /// Leave empty for continuous variables, or supply one type per column.
     const(VariableType)[] integrality;
 
-    /// Build a model with a contiguous Mir cost vector and D array bounds.
-    /// The vector may be read-only. The model borrows its storage just like
-    /// the other arrays. Keep them alive and unchanged through `Solver.load`
-    /// or the one-shot solve. No data is copied here.
-    static LinearProgram fromMir(V)(return scope V cost,
-        return scope const(double)[] colLower, return scope const(double)[] colUpper,
-        return scope const(double)[] rowLower, return scope const(double)[] rowUpper,
-        return scope SparseMatrix matrix, Sense sense = Sense.minimize, double offset = 0,
-        return scope const(VariableType)[] integrality = null) @safe pure nothrow @nogc
-        if (isMirVector!(V, const(double)))
-    {
-        return LinearProgram(cost.field, colLower, colUpper, rowLower, rowUpper,
-            matrix, sense, offset, integrality);
-    }
-
     package bool hasIntegers() const scope @safe pure nothrow @nogc
     {
         foreach (kind; integrality)
@@ -201,6 +235,60 @@ struct LinearProgram
     assert(result.modelStatus == ModelStatus.optimal && result.hasPrimal);
     assert(abs(result.colValue[0] - 1) < 1e-8 && abs(result.colValue[1] - 0.5) < 1e-8);
     assert(!result.hasDual);
+}
+
+/// Borrow the inputs of a `LinearProgram`. For an unconstrained model,
+/// pass null row bounds and a sparse matrix with no rows. Validation takes
+/// place in `validate` or when the solver loads the model.
+LinearProgram linearProgram(return scope const(double)[] cost,
+    return scope const(double)[] colLower, return scope const(double)[] colUpper,
+    return scope const(double)[] rowLower, return scope const(double)[] rowUpper,
+    return scope SparseMatrix matrix, Sense sense = Sense.minimize, double offset = 0,
+    return scope const(VariableType)[] integrality = null) @safe pure nothrow @nogc
+{
+    return LinearProgram(cost, colLower, colUpper, rowLower, rowUpper,
+        matrix, sense, offset, integrality);
+}
+
+/// Build the linear part of a quadratic model from borrowed D slices.
+@safe pure nothrow @nogc unittest
+{
+    double[2] cost = [-4, -5], lower = [0, 0], upper = [5, 5];
+    Index[3] starts = [0, 0, 0];
+    auto lp = linearProgram(cost[], lower[], upper[], null, null, csc(starts[], null, null));
+    assert(lp.cost is cost[] && lp.colUpper is upper[]);
+    assert(lp.sense == Sense.minimize && lp.offset == 0 && lp.integrality is null);
+}
+
+// Typed bounds preserve contextual conversion of literals such as [0, 1].
+/// Supply a contiguous Mir cost vector and ordinary D bounds, including array literals.
+LinearProgram linearProgram(C)(return scope C cost,
+    return scope const(double)[] colLower, return scope const(double)[] colUpper,
+    return scope const(double)[] rowLower, return scope const(double)[] rowUpper,
+    return scope SparseMatrix matrix, Sense sense = Sense.minimize, double offset = 0,
+    return scope const(VariableType)[] integrality = null) @safe pure nothrow @nogc
+    if (isMirVector!(C, const(double)))
+{
+    return linearProgram(cost.field, colLower, colUpper, rowLower, rowUpper,
+        matrix, sense, offset, integrality);
+}
+
+/// Mix contiguous Mir vectors with D slices for costs, bounds and integrality.
+/// Use `double` elements for costs and bounds, and `VariableType` for integrality.
+/// Keep the storage alive and unchanged through the load or one-shot solve.
+LinearProgram linearProgram(C, CL, CU, RL, RU, I = const(VariableType)[])(
+    return scope C cost, return scope CL colLower, return scope CU colUpper,
+    return scope RL rowLower, return scope RU rowUpper, return scope SparseMatrix matrix,
+    Sense sense = Sense.minimize, double offset = 0, return scope I integrality = I.init)
+    @safe pure nothrow @nogc
+    if (isVector!(C, const(double)) && isVector!(CL, const(double)) &&
+        isVector!(CU, const(double)) && isVector!(RL, const(double)) &&
+        isVector!(RU, const(double)) && isVector!(I, const(VariableType)))
+{
+    return LinearProgram(vectorData!(const(double))(cost),
+        vectorData!(const(double))(colLower), vectorData!(const(double))(colUpper),
+        vectorData!(const(double))(rowLower), vectorData!(const(double))(rowUpper),
+        matrix, sense, offset, vectorData!(const(VariableType))(integrality));
 }
 
 /// A continuous convex quadratic minimization problem.
@@ -232,6 +320,14 @@ struct QuadraticProgram
     assert(result.modelStatus == ModelStatus.optimal && result.hasPrimal);
     assert(abs(result.colValue[0] - 1) < 1e-6 && abs(result.colValue[1] - 2) < 1e-6);
     assert(abs(result.objective + 7) < 1e-7);
+}
+
+/// Combine a continuous linear model and the lower triangle of a convex
+/// Hessian in CSC format. The returned `QuadraticProgram` borrows both inputs.
+QuadraticProgram quadraticProgram(return scope LinearProgram linear,
+    return scope SparseMatrix hessian) @safe pure nothrow @nogc
+{
+    return QuadraticProgram(linear, hessian);
 }
 
 package bool validBounds(double lo, double hi) @safe pure nothrow @nogc

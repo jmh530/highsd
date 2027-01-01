@@ -1,8 +1,8 @@
 # Using Mir ndslices with highsd
 
-Pass a contiguous Mir vector of doubles directly to `LinearProgram.fromMir`,
-`solver.changeColCosts` or `solver.solveInto`. A row of a matrix works too.
-The direct calls are available in this checkout. With highsd 0.3.1, use
+Mix D slices and contiguous Mir vectors when building a model or choosing
+solution buffers. A contiguous matrix row works too. These factories are
+available in this checkout. With highsd 0.3.1, use
 the [D slice forms](#using-the-d-slice-api).
 
 Only the application needs [mir-algorithm](https://code.dlang.org/packages/mir-algorithm).
@@ -33,7 +33,7 @@ void main() @safe
 {
     const(double)[4] costs = [1, 3, 3, 1];
     auto prices = costs[].sliced(2, 2);
-    auto lp = LinearProgram.fromMir(
+    auto lp = linearProgram(
         cost: prices[0], colLower: [0, 0], colUpper: [4, 2],
         rowLower: [5], rowUpper: [5], matrix: csr([0, 2], [0, 1], [1, 1])
     );
@@ -58,11 +58,47 @@ First order [4, 1] costs 7
 Revised order [3, 2] costs 11
 ```
 
-`LinearProgram.fromMir` borrows the cost vector. It takes the same D array
-bounds, sparse matrix, objective sense, offset and integrality as
-`LinearProgram`. Keep all storage alive and unchanged through `load`.
-HiGHS copies the model. To update it, pass the first column index and
-the new costs to `changeColCosts`.
+`linearProgram` returns a `LinearProgram` that borrows its inputs. Keep
+the arrays alive and unchanged through `load`. HiGHS copies the model.
+To update it, pass the first column index and the new costs to
+`changeColCosts`.
+
+## Mix D slices and Mir vectors
+
+Each factory returns the usual highsd struct. No factory copies the
+elements or retains a Mir object.
+
+| Call | Result | Inputs |
+| --- | --- | --- |
+| `linearProgram` | `LinearProgram` | Costs, column and row bounds, a sparse matrix and optional sense, offset and integrality |
+| `csc` or `csr` | `SparseMatrix` | Offsets, indices and coefficients |
+| `quadraticProgram` | `QuadraticProgram` | A continuous linear model and lower-triangular CSC Hessian |
+| `solveBuffers` | `SolveBuffers` | Any of `colValue`, `rowValue`, `colDual` and `rowDual` |
+
+Use `double` elements for costs, bounds and coefficients, `Index` for
+sparse offsets and indices, and `VariableType` for integrality. The
+compiler accepts literal D bounds such as `[0, 0]` with a Mir cost vector.
+When mixing Mir bounds with D literals, write `[0.0, 0]` so D infers
+`double[]`. For mixed sparse indices, declare both index arrays with
+`Index` to match the installed HiGHS build. Pass a static D array as
+`array[]` to borrow its storage.
+
+To collect several vectors, replace the second `solveInto` call above
+with the following code. Keep named buffers in declaration order when
+skipping arguments so D can infer the types on all supported compilers.
+
+```d
+double[1] activity, dual;
+auto buffers = solveBuffers(colValue: orders[1], rowValue: activity[],
+    rowDual: dual[].sliced);
+auto revised = solver.solveInto(buffers);
+if (revised.hasPrimal) writeln("Units ordered ", activity[0]);
+if (revised.hasDual) writeln("Demand dual ", dual[0]);
+```
+
+The solver writes into the supplied storage. An omitted or empty buffer
+skips that vector. Passing a Mir vector directly to `solver.solveInto`
+always requests variable values.
 
 ## Choosing a view
 
@@ -89,9 +125,7 @@ survives later solves and closing the solver.
 ## Using the D slice API
 
 For a contiguous, array-backed ndslice, `.field` exposes a D slice without
-copying. This also works for other highsd inputs such as sparse offsets
-and indices of type `Index`, and for requesting several
-[solution vectors](guide.md#who-owns-the-results) with `SolveBuffers`.
+copying. You can use this for calls that still take only D slices.
 In 0.3.1, use `LinearProgram(cost: prices[0].field, ...)` and wrap each
 output row in `SolveBuffers`. For example, the second solve becomes
 

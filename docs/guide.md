@@ -35,6 +35,11 @@ Keep the arrays alive through `solve(model)` or `solver.load(model)`.
 A [quadratic program](#quadratic-objective) pairs the same linear data
 with an n × n Hessian.
 
+You can also use `linearProgram` and `quadraticProgram` to build the same
+structs. The [factory examples](mir.md#mix-d-slices-and-mir-vectors)
+show how to combine D slices and Mir vectors. All factories work with D
+slices alone.
+
 ## Building the constraint matrix
 
 Use the same variable order for `cost`, `colLower`, `colUpper` and the
