@@ -1,8 +1,9 @@
 # Using Mir ndslices with highsd
 
-For a contiguous Mir ndslice backed by a D array, `.field` gives you a
-D slice that highsd can use directly. Use `.sliced` to view a highsd
-solution as an ndslice. Both views share the original storage.
+Pass a contiguous Mir vector of doubles directly to `LinearProgram.fromMir`,
+`solver.changeColCosts` or `solver.solveInto`. A row of a matrix works too.
+The direct calls are available in this checkout. With highsd 0.3.1, use
+the [D slice forms](#using-the-d-slice-api).
 
 Only the application needs [mir-algorithm](https://code.dlang.org/packages/mir-algorithm).
 The [example package](../example/mir/dub.json) uses `~>3.22.5`.
@@ -19,56 +20,82 @@ The [example](../example/mir/source/app.d) finds the cheapest way to buy
 five units. The first supplier can deliver four units and the second can
 deliver two. When prices change from `[1, 3]` to `[3, 1]`, the second
 supplier becomes cheaper. Buying the full two units from that supplier
-still leaves three to buy from the first.
+still leaves three to buy from the first. Each row of `prices` holds one
+price list. The solver writes the quantities into the matching row of
+`orders`.
+
+```d
+import highsd;
+import mir.ndslice.slice : sliced;
+import std.stdio : writeln;
+
+void main() @safe
+{
+    const(double)[4] costs = [1, 3, 3, 1];
+    auto prices = costs[].sliced(2, 2);
+    auto lp = LinearProgram.fromMir(
+        cost: prices[0], colLower: [0, 0], colUpper: [4, 2],
+        rowLower: [5], rowUpper: [5], matrix: csr([0, 2], [0, 1], [1, 1])
+    );
+    auto solver = Solver.create();
+    solver.load(lp);
+
+    double[4] storage;
+    auto orders = storage[].sliced(2, 2);
+    auto first = solver.solveInto(orders[0]);
+    if (first.hasPrimal)
+        writeln("First order ", orders[0], " costs ", first.objective);
+
+    solver.changeColCosts(0, prices[1]);
+    auto revised = solver.solveInto(orders[1]);
+    if (revised.hasPrimal)
+        writeln("Revised order ", orders[1], " costs ", revised.objective);
+}
+```
 
 ```text
 First order [4, 1] costs 7
 Revised order [3, 2] costs 11
 ```
 
-The first solve returns a snapshot. With `import mir.ndslice.slice : sliced;`
-in scope, `auto first = original.colValue.sliced;` gives a view of the
-snapshot's variable values. Check `original.hasPrimal` before using them.
-The view survives later solves and closing the solver. Writing through a
-mutable view also changes the snapshot.
-
-## Write directly into a row
-
-Suppose `solver` already holds the supplier model. Each row of `prices`
-contains one price list. Each row of `table` has room for two quantities
-and a total cost. Here is the update using the throwing API.
-
-```d
-const(double)[4] costs = [1, 3, 3, 1];
-auto prices = costs[].sliced(2, 2);
-double[6] entries;
-auto table = entries[].sliced(2, 3);
-auto quantities = table[0 .. $, 0 .. 2];
-
-solver.changeColCosts(0, prices[1].field);
-auto info = solver.solveInto(SolveBuffers(colValue: quantities[1].field));
-if (info.hasPrimal)
-    table[1, 2] = info.objective;
-```
-
-The last column leaves a gap between the two rows of `quantities`.
-Each row is contiguous. The second row's `.field` is exactly `entries[3 .. 5]`,
-so HiGHS can write both quantities without touching the total cost.
-The example's `quote` function uses the checked API for the same update
-and solve. It is `@safe @nogc`. HiGHS still allocates native memory.
+`LinearProgram.fromMir` borrows the cost vector. It takes the same D array
+bounds, sparse matrix, objective sense, offset and integrality as
+`LinearProgram`. Keep all storage alive and unchanged through `load`.
+HiGHS copies the model. To update it, pass the first column index and
+the new costs to `changeColCosts`.
 
 ## Choosing a view
 
-- **Inputs** can be read-only. Use `const(double)[]` or `double[]` for
-  numerical data and highsd's `Index` alias for sparse offsets and
-  indices. Keep the backing arrays alive until `load` returns. HiGHS
-  copies the model, so later edits to the arrays do not update the solver.
-- **Outputs** need writable, aligned `double[]` slices of the
-  [required lengths](guide.md#who-owns-the-results). Give the solver
-  exclusive use of nonoverlapping buffers during the call. Check `hasPrimal`
-  or `hasDual` before reading each requested vector. An unavailable vector
-  leaves the old contents in place.
-- **Strided or computed views** may have no suitable D slice. For a
-  strided column, solve into a contiguous buffer and copy the values into
-  the column after checking availability. The example does this for a
-  table with one row per supplier.
+- **Costs** can be read-only. Use a one-dimensional, contiguous view backed
+  by doubles. The [runnable example](../example/mir/source/app.d) uses
+  `tryChangeColCosts` and `trySolveInto` in an `@safe @nogc` function.
+  HiGHS still allocates native memory.
+- **Variable values** need a writable, aligned vector of exactly
+  `solver.numCols` doubles. Give the solver exclusive use during the call.
+  Check `hasPrimal` before reading it. If the solve produces no feasible
+  point, the vector retains its previous contents. The usual
+  [buffer rules](guide.md#who-owns-the-results) apply on failure.
+- **Padded matrices** work row by row when each row is contiguous. The
+  example leaves room for a total after each pair of quantities.
+- **Strided columns, computed views and whole matrices** are rejected at
+  compile time. For a strided destination, solve into a contiguous vector
+  and copy the values into the column after checking `hasPrimal`.
+
+For an owned snapshot, call `auto result = solver.solve();`. When
+`result.hasPrimal` is true, `result.colValue.sliced` gives a Mir view
+of its variable values. The view shares the snapshot's storage and
+survives later solves and closing the solver.
+
+## Using the D slice API
+
+For a contiguous, array-backed ndslice, `.field` exposes a D slice without
+copying. This also works for other highsd inputs such as sparse offsets
+and indices of type `Index`, and for requesting several
+[solution vectors](guide.md#who-owns-the-results) with `SolveBuffers`.
+In 0.3.1, use `LinearProgram(cost: prices[0].field, ...)` and wrap each
+output row in `SolveBuffers`. For example, the second solve becomes
+
+```d
+solver.changeColCosts(0, prices[1].field);
+auto revised = solver.solveInto(SolveBuffers(colValue: orders[1].field));
+```

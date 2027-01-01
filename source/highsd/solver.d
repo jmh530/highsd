@@ -526,6 +526,22 @@ struct Solver
         tryChangeColCosts(first, costs).orThrow();
     }
 
+    /// Replace consecutive costs from a contiguous Mir vector of doubles.
+    /// The vector may be read-only. HiGHS copies the values during the call.
+    Status tryChangeColCosts(V)(size_t first, scope V costs) @safe @nogc
+        if (isMirVector!(V, const(double)))
+    {
+        return tryChangeColCosts(first, costs.field);
+    }
+
+    /// Replace consecutive costs from a contiguous Mir vector of doubles.
+    /// Throws: `HighsException` if `tryChangeColCosts` fails.
+    void changeColCosts(V)(size_t first, scope V costs) @safe
+        if (isMirVector!(V, const(double)))
+    {
+        tryChangeColCosts(first, costs).orThrow();
+    }
+
     /// Replace linear costs for selected columns.
     /// Supply strictly increasing zero-based column indices and
     /// one finite cost per index.
@@ -826,6 +842,19 @@ struct Solver
         return Checked!SolveInfo(status, status.ok ? info : SolveInfo.init);
     }
 
+    /// Write variable values into a writable, contiguous Mir vector of
+    /// `numCols` doubles. Give the solver exclusive use during the call.
+    /// Check `hasPrimal` before reading the vector. The failure and allocation
+    /// rules are the same as for `trySolveInto` with `SolveBuffers`.
+    Checked!SolveInfo trySolveInto(V)(scope V colValue) @safe @nogc
+        if (isMirVector!(V, double))
+    {
+        // Empty SolveBuffers fields skip extraction. A direct vector requests it.
+        if (!colValue.length && numCols)
+            return Checked!SolveInfo(invalid("Expected one value per column"));
+        return trySolveInto(SolveBuffers(colValue: colValue.field));
+    }
+
     /// Solve into caller-provided storage with the same rules as `trySolveInto`.
     ///
     /// Returns: Scalar results. Check `hasPrimal` and `hasDual` before reading buffers.
@@ -852,6 +881,15 @@ struct Solver
         auto revised = solver.solveInto(SolveBuffers(colValue: x[]));
         assert(revised.hasPrimal && x[0] == 3);
         assert(original.colValue[0] == 2);
+    }
+
+    /// Write variable values into a writable, contiguous Mir vector of
+    /// `numCols` doubles. Check `hasPrimal` before reading the vector.
+    /// Throws: `HighsException` if `trySolveInto` fails.
+    SolveInfo solveInto(V)(scope V colValue) @safe
+        if (isMirVector!(V, double))
+    {
+        return trySolveInto(colValue).orThrow();
     }
 
     /// Solve the loaded model and allocate a snapshot of the available vectors.

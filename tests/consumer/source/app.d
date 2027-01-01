@@ -250,6 +250,8 @@ void main(string[] args)
         scope SetBounds row = &solver.changeRowBounds;
         scope TrySetBounds tryCol = &solver.tryChangeColBounds;
         scope TrySetBounds tryRow = &solver.tryChangeRowBounds;
+        scope SolveInfo delegate(SolveBuffers) @safe solve = &solver.solveInto;
+        scope Checked!SolveInfo delegate(SolveBuffers) @safe @nogc check = &solver.trySolveInto;
     }));
     static assert(!__traits(compiles, Solver(cast(void*) 1)));
     static assert(!__traits(compiles, () @safe { Solver s; auto state = s.tupleof[0]; }));

@@ -398,6 +398,16 @@ Increasing either lower bound by a small amount raises the minimum by
 
 ### Reuse a variable buffer
 
+If your application uses Mir, you can [pass a vector directly](mir.md).
+The new overloads leave ordinary `SolveBuffers` calls unchanged. If you
+take a delegate with `&solver.solveInto` or `&solver.trySolveInto`,
+specify its type even if you only use D arrays.
+
+```d
+scope SolveInfo delegate(SolveBuffers) @safe run = &solver.solveInto;
+scope Checked!SolveInfo delegate(SolveBuffers) @safe @nogc check = &solver.trySolveInto;
+```
+
 Minimize x subject to 0 ≤ x ≤ 4 and 2 ≤ x ≤ 3. Change the constraint
 to x = 3 and reuse the array that held the first solution.
 

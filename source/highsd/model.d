@@ -12,6 +12,24 @@ import highsd.status;
 import c = highsd.raw;
 import std.math : isFinite;
 
+// Resolve the optional import only for Mir slices. Restrict the adapter to
+// one-dimensional, pointer-backed storage. A contiguous matrix is not a vector.
+package template isMirVector(V, T)
+{
+    import std.traits : moduleName;
+
+    static if (is(V == S!Args, alias S, Args...) && moduleName!S == "mir.ndslice.slice")
+    {
+        import mir.ndslice.slice : Slice, Contiguous;
+        import std.traits : isInstanceOf;
+
+        enum isMirVector = isInstanceOf!(Slice, V) && V.N == 1 &&
+            V.kind == Contiguous && is(V.Iterator == P*, P) && is(typeof(V.init.field) : T[]);
+    }
+    else
+        enum isMirVector = false;
+}
+
 /// Objective sense. The default is minimization.
 enum Sense : Index
 {
@@ -142,6 +160,21 @@ struct LinearProgram
     double offset = 0;
     /// Leave empty for continuous variables, or supply one type per column.
     const(VariableType)[] integrality;
+
+    /// Build a model with a contiguous Mir cost vector and D array bounds.
+    /// The vector may be read-only. The model borrows its storage just like
+    /// the other arrays. Keep them alive and unchanged through `Solver.load`
+    /// or the one-shot solve. No data is copied here.
+    static LinearProgram fromMir(V)(return scope V cost,
+        return scope const(double)[] colLower, return scope const(double)[] colUpper,
+        return scope const(double)[] rowLower, return scope const(double)[] rowUpper,
+        return scope SparseMatrix matrix, Sense sense = Sense.minimize, double offset = 0,
+        return scope const(VariableType)[] integrality = null) @safe pure nothrow @nogc
+        if (isMirVector!(V, const(double)))
+    {
+        return LinearProgram(cost.field, colLower, colUpper, rowLower, rowUpper,
+            matrix, sense, offset, integrality);
+    }
 
     package bool hasIntegers() const scope @safe pure nothrow @nogc
     {

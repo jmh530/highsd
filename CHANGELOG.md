@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Pass [contiguous Mir vectors](docs/mir.md) to `LinearProgram.fromMir`,
+  `changeColCosts` for consecutive columns and `solveInto` for variable
+  values. The checked calls accept the same vectors. Only applications
+  using Mir need to depend on it.
+- When taking a [delegate to `solveInto` or `trySolveInto`](docs/guide.md#reuse-a-variable-buffer),
+  specify its type to select the `SolveBuffers` overload. Direct calls
+  with `SolveBuffers` still work as before.
+
 ## 0.3.1 (2026-12-31)
 
 The [README](README.md) and DUB homepage now link to the
