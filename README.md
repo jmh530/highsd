@@ -209,6 +209,8 @@ stopping conditions and the rules for dual values.
   and limits. A new solver is quiet.
 - See [results and storage](docs/guide.md#who-owns-the-results) for when
   to read each array and which calls avoid D garbage collector allocations.
+- If you already use Mir, [pass a contiguous ndslice](docs/mir.md) as
+  model input or write a solution directly into a matrix row.
 
 Use `import highsd;` for the D interface. For direct access to the
 [HiGHS C API](https://ergo-code.github.io/HiGHS/dev/interfaces/c_api/),

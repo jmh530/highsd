@@ -1,0 +1,8 @@
+{
+    "name": "highsd-mir-example",
+    "targetPath": "build",
+    "dependencies": {
+        "highsd": {"path": "../.."},
+        "mir-algorithm": "~>3.22.5"
+    }
+}

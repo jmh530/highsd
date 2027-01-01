@@ -446,6 +446,9 @@ the two quantities into the same array. Both functions are `@safe @nogc`.
 The last order exceeds total capacity. The call succeeds, but `hasPrimal`
 is false. Reading the array then would give the previous order's quantities.
 
+The [Mir example](mir.md) compares two price lists for the five-unit order.
+It writes the revised quantities into a row of a Mir matrix.
+
 ## Options
 
 A new solver is quiet. Use `solver.setOption(BoolOption.output, true)`
@@ -513,8 +516,10 @@ one `c.Highs_destroy(handle)`. A high-level solver manages its own handle.
 The [test workflow](../.github/workflows/test.yml) builds the standard
 HiGHS shared library on Windows and Ubuntu for both integer widths.
 It runs DMD and LDC, plus a Linux job for the minimum DMD version.
-The native build and compiler setup require network access. The DUB
-checks run with an empty cache and registry access disabled.
+The native build and compiler setup require network access. The core DUB
+checks start with an empty cache and run with registry access disabled.
+The Ubuntu jobs with 64-bit indices then run the [optional Mir example](mir.md)
+with registry access and a separate cache.
 
 From the checkout, choose an explicit compiler and a fresh `DUB_HOME` for
 each compiler and ABI. Run the commands below with DMD and LDC.
