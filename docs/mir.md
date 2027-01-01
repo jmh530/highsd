@@ -33,8 +33,9 @@ void main() @safe
 {
     const(double)[4] costs = [1, 3, 3, 1];
     auto prices = costs[].sliced(2, 2);
+    auto lower = [0.0, 0.0].sliced;
     auto lp = linearProgram(
-        cost: prices[0], colLower: [0, 0], colUpper: [4, 2],
+        cost: prices[0], colLower: lower, colUpper: [4, 2],
         rowLower: [5], rowUpper: [5], matrix: csr([0, 2], [0, 1], [1, 1])
     );
     auto solver = Solver.create();
@@ -76,12 +77,15 @@ elements or retains a Mir object.
 | `solveBuffers` | `SolveBuffers` | Any of `colValue`, `rowValue`, `colDual` and `rowDual` |
 
 Use `double` elements for costs, bounds and coefficients, `Index` for
-sparse offsets and indices, and `VariableType` for integrality. The
-compiler accepts literal D bounds such as `[0, 0]` with a Mir cost vector.
-When mixing Mir bounds with D literals, write `[0.0, 0]` so D infers
-`double[]`. For mixed sparse indices, declare both index arrays with
-`Index` to match the installed HiGHS build. Pass a static D array as
-`array[]` to borrow its storage.
+sparse offsets and indices, and `VariableType` for integrality. In
+`linearProgram`, you can write `[4, 2]` directly alongside a Mir bound.
+D creates a `double[]` for that argument. If you store it in a variable
+first, declare `double[] upper = [4, 2];`. With `auto upper = [4, 2];`,
+D infers `int[]` and the factory cannot borrow it as doubles.
+
+For mixed sparse indices, declare both index arrays with `Index` to match
+the installed HiGHS build. Pass a static D array as `array[]` to borrow
+its storage.
 
 To collect several vectors, replace the second `solveInto` call above
 with the following code. You can name the buffers in any order and
@@ -126,8 +130,9 @@ survives later solves and closing the solver.
 
 For a contiguous, array-backed ndslice, `.field` exposes a D slice without
 copying. You can use this for calls that still take only D slices.
-In 0.3.1, use `LinearProgram(cost: prices[0].field, ...)` and wrap each
-output row in `SolveBuffers`. For example, the second solve becomes
+In 0.3.1, construct `LinearProgram` with `cost: prices[0].field` and
+`colLower: lower.field`. Wrap each output row in `SolveBuffers`. For
+example, the second solve becomes
 
 ```d
 solver.changeColCosts(0, prices[1].field);

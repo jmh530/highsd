@@ -179,6 +179,36 @@ void main() @safe
 
 @safe unittest
 {
+    // Each literal gets its element type from the factory, including when
+    // a Mir vector appears between two literals.
+    auto lower = [0.0, 0.0].sliced;
+    auto demand = [5.0].sliced;
+    auto a = csr([0, 2], [0, 1], [1, 1]);
+    auto lp = linearProgram(cost: [1, 3], colLower: lower, colUpper: [4, 2],
+        rowLower: [5], rowUpper: demand, matrix: a);
+    assert(&lp.colLower[0] is &lower[0] && &lp.rowUpper[0] is &demand[0]);
+    auto first = solve(lp);
+    assert(first.hasPrimal && first.objective == 7);
+
+    auto types = [VariableType.integer, VariableType.integer].sliced;
+    auto upper = [4.0, 2.0].sliced;
+    auto cost = [3.0, 1.0].sliced;
+    auto mip = linearProgram(integrality: types, cost: cost, colLower: [0, 0],
+        colUpper: upper, rowLower: demand, rowUpper: [5], matrix: a);
+    assert(&mip.integrality[0] is &types[0] && &mip.colUpper[0] is &upper[0]);
+    auto next = solve(mip);
+    assert(next.hasPrimal && next.objective == 11);
+
+    int[] stored = [0, 0];
+    auto wrong = [0.0f, 0.0f].sliced;
+    static assert(!__traits(compiles, linearProgram(cost, stored, upper, [5], [5], a)));
+    static assert(!__traits(compiles, linearProgram(cost, wrong, upper, [5], [5], a)));
+    static assert(!__traits(compiles, linearProgram(cost, lower, upper, [5], [5], a,
+        integrality: cost)));
+}
+
+@safe unittest
+{
     auto cost = [-4.0, -5.0].sliced;
     auto linear = linearProgram(cost, [0, 0], [5, 5], null, null, csc([0, 0, 0], null, null));
     auto values = [2.0, 1.0, 2.0].sliced;

@@ -14,20 +14,29 @@ import std.math : isFinite;
 
 // Resolve the optional import only for Mir slices. Restrict the adapter to
 // one-dimensional, pointer-backed storage. A contiguous matrix is not a vector.
-package template isMirVector(V, T)
+private template isMirSlice(V)
 {
     import std.traits : moduleName;
 
     static if (is(V == S!Args, alias S, Args...) && moduleName!S == "mir.ndslice.slice")
     {
-        import mir.ndslice.slice : Slice, Contiguous;
+        import mir.ndslice.slice : Slice;
         import std.traits : isInstanceOf;
 
-        enum isMirVector = isInstanceOf!(Slice, V) && V.N == 1 &&
-            V.kind == Contiguous && is(V.Iterator == P*, P) && is(typeof(V.init.field) : T[]);
+        enum isMirSlice = isInstanceOf!(Slice, V);
     }
-    else
-        enum isMirVector = false;
+    else enum isMirSlice = false;
+}
+
+package template isMirVector(V, T)
+{
+    static if (isMirSlice!V)
+    {
+        import mir.ndslice.slice : Contiguous;
+        enum isMirVector = V.N == 1 && V.kind == Contiguous &&
+            is(V.Iterator == P*, P) && is(typeof(V.init.field) : T[]);
+    }
+    else enum isMirVector = false;
 }
 
 // Never slice a static array passed by value. It would be a local copy.
@@ -237,9 +246,15 @@ struct LinearProgram
     assert(!result.hasDual);
 }
 
-/// Borrow the inputs of a `LinearProgram`. For an unconstrained model,
-/// pass null row bounds and a sparse matrix with no rows. Validation takes
-/// place in `validate` or when the solver loads the model.
+/// Build a `LinearProgram` from D slices, array literals and contiguous
+/// Mir vectors in any combination. Supply doubles for costs and bounds
+/// and `VariableType` for integrality. Integer literals such as `[0, 1]`
+/// work alongside Mir vectors. Existing `int[]` arrays need conversion.
+///
+/// Keep the borrowed storage alive and unchanged through the load or
+/// one-shot solve. For a model with only variable bounds, pass null row
+/// bounds and a sparse matrix with no rows. The solver validates the
+/// model when loading it. Use `validate` for a separate check.
 LinearProgram linearProgram(return scope const(double)[] cost,
     return scope const(double)[] colLower, return scope const(double)[] colUpper,
     return scope const(double)[] rowLower, return scope const(double)[] rowUpper,
@@ -260,36 +275,49 @@ LinearProgram linearProgram(return scope const(double)[] cost,
     assert(lp.sense == Sense.minimize && lp.offset == 0 && lp.integrality is null);
 }
 
-// Typed bounds preserve contextual conversion of literals such as [0, 1].
-/// Supply a contiguous Mir cost vector and ordinary D bounds, including array literals.
-LinearProgram linearProgram(C)(return scope C cost,
-    return scope const(double)[] colLower, return scope const(double)[] colUpper,
-    return scope const(double)[] rowLower, return scope const(double)[] rowUpper,
-    return scope SparseMatrix matrix, Sense sense = Sense.minimize, double offset = 0,
-    return scope const(VariableType)[] integrality = null) @safe pure nothrow @nogc
-    if (isMirVector!(C, const(double)))
+// A fully generic factory infers int[] for [0, 1]. Give each combination
+// of Mir inputs its own signature so D can type every other argument as
+// const(double)[] at the call site. Each set bit selects one Mir vector.
+// Integrality has its own element type and needs no additional combinations.
+private enum linearVectors = ["cost", "colLower", "colUpper", "rowLower", "rowUpper"];
+
+private string linearOverload(size_t mask)
 {
-    return linearProgram(cost.field, colLower, colUpper, rowLower, rowUpper,
-        matrix, sense, offset, integrality);
+    string types, inputs, guard;
+    foreach (i, name; linearVectors)
+    {
+        string type = "const(double)[]";
+        if (mask & (1 << i))
+        {
+            type = name ~ "T";
+            types ~= type ~ ", ";
+            guard ~= "isMirSlice!" ~ type ~ " && ";
+        }
+        inputs ~= "return scope " ~ type ~ " " ~ name ~ ", ";
+    }
+    return "auto linearProgram(" ~ types ~ "I)(" ~ inputs ~
+        q{return scope SparseMatrix matrix, Sense sense = Sense.minimize,
+          double offset = 0, return scope I integrality = mixin(is(I) ? "I.init" : "null")} ~
+        ") @safe pure nothrow @nogc if (" ~ guard ~ "isVector!(I, const(VariableType))) " ~
+        q{{
+            return LinearProgram(modelData!"cost"(cost), modelData!"colLower"(colLower),
+                modelData!"colUpper"(colUpper), modelData!"rowLower"(rowLower),
+                modelData!"rowUpper"(rowUpper), matrix, sense, offset,
+                vectorData!(const(VariableType))(integrality));
+        }};
 }
 
-/// Mix contiguous Mir vectors with D slices for costs, bounds and integrality.
-/// Use `double` elements for costs and bounds, and `VariableType` for integrality.
-/// Keep the storage alive and unchanged through the load or one-shot solve.
-LinearProgram linearProgram(C, CL, CU, RL, RU, I = const(VariableType)[])(
-    return scope C cost, return scope CL colLower, return scope CU colUpper,
-    return scope RL rowLower, return scope RU rowUpper, return scope SparseMatrix matrix,
-    Sense sense = Sense.minimize, double offset = 0, return scope I integrality = I.init)
-    @safe pure nothrow @nogc
-    if (isVector!(C, const(double)) && isVector!(CL, const(double)) &&
-        isVector!(CU, const(double)) && isVector!(RL, const(double)) &&
-        isVector!(RU, const(double)) && isVector!(I, const(VariableType)))
+// Check the selected view here so an invalid Mir input produces one message
+// naming the parameter instead of a list of candidate overloads.
+private auto modelData(string name, V)(return scope V v) @safe pure nothrow @nogc
 {
-    return LinearProgram(vectorData!(const(double))(cost),
-        vectorData!(const(double))(colLower), vectorData!(const(double))(colUpper),
-        vectorData!(const(double))(rowLower), vectorData!(const(double))(rowUpper),
-        matrix, sense, offset, vectorData!(const(VariableType))(integrality));
+    static assert(isVector!(V, const(double)), name ~
+        " must be a contiguous one-dimensional vector of doubles, got " ~ V.stringof);
+    return vectorData!(const(double))(v);
 }
+
+static foreach (mask; 0 .. (1 << linearVectors.length))
+    mixin(linearOverload(mask));
 
 /// A continuous convex quadratic minimization problem.
 ///

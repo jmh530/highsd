@@ -4,7 +4,9 @@
 
 - Use `linearProgram`, `quadraticProgram` and `solveBuffers` to build the
   existing structs. Mix [contiguous Mir vectors and D slices](docs/mir.md)
-  in model inputs, sparse matrices and solution buffers. Mir is optional.
+  in model inputs, sparse matrices and solution buffers. `linearProgram`
+  accepts array literals alongside Mir costs and bounds. Named output
+  buffers can appear in any order. Mir is optional.
 - Pass Mir vectors directly to `changeColCosts` for consecutive columns
   and `solveInto` for variable values. The checked calls accept the same vectors.
 - When taking a [delegate to `solveInto` or `trySolveInto`](docs/guide.md#reuse-a-variable-buffer),
