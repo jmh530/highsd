@@ -93,6 +93,8 @@ struct SparseMatrix
 alias Csc = SparseMatrix;
 
 /// Describe a matrix by column without copying or validating its arrays.
+/// Mix D slices, array literals and contiguous Mir vectors. Use `Index` for
+/// stored offsets and indices, and `double` for stored coefficients.
 ///
 /// Params:
 ///     starts = Nondecreasing offsets of length one more than the column count.
@@ -115,26 +117,9 @@ SparseMatrix csc(return scope const(Index)[] starts, return scope const(Index)[]
     assert(a.values[a.starts[2]] == 3);
 }
 
-/// Borrow a contiguous Mir coefficient vector, with D offsets and indices.
-SparseMatrix csc(V)(return scope const(Index)[] starts, return scope const(Index)[] indices,
-    return scope V values) @safe pure nothrow @nogc
-    if (isMirVector!(V, const(double)))
-{
-    return csc(starts, indices, values.field);
-}
-
-/// Mix D slices and contiguous Mir vectors. Use `Index` for both index vectors
-/// and `double` for coefficients. The same layout rules apply as for D arrays.
-SparseMatrix csc(S, I, V)(return scope S starts, return scope I indices,
-    return scope V values) @safe pure nothrow @nogc
-    if ((isMirVector!(S, const(Index)) || isMirVector!(I, const(Index))) &&
-        isVector!(S, const(Index)) && isVector!(I, const(Index)) && isVector!(V, const(double)))
-{
-    return csc(vectorData!(const(Index))(starts), vectorData!(const(Index))(indices),
-        vectorData!(const(double))(values));
-}
-
 /// Describe a constraint matrix by row without copying or validating its arrays.
+/// Mix D slices, array literals and contiguous Mir vectors. Use `Index` for
+/// stored offsets and indices, and `double` for stored coefficients.
 ///
 /// Params:
 ///     starts = Nondecreasing offsets of length one more than the row count.
@@ -155,25 +140,6 @@ SparseMatrix csr(return scope const(Index)[] starts, return scope const(Index)[]
     auto a = csr([0, 2, 3], [0, 2, 0], [1, 3, 2]);
     assert(a.indices[a.starts[0] .. a.starts[1]] == [0, 2]);
     assert(a.values[a.starts[1]] == 2);
-}
-
-/// Borrow a contiguous Mir coefficient vector, with D offsets and indices.
-SparseMatrix csr(V)(return scope const(Index)[] starts, return scope const(Index)[] indices,
-    return scope V values) @safe pure nothrow @nogc
-    if (isMirVector!(V, const(double)))
-{
-    return csr(starts, indices, values.field);
-}
-
-/// Mix D slices and contiguous Mir vectors. Use `Index` for both index vectors
-/// and `double` for coefficients. The same layout rules apply as for D arrays.
-SparseMatrix csr(S, I, V)(return scope S starts, return scope I indices,
-    return scope V values) @safe pure nothrow @nogc
-    if ((isMirVector!(S, const(Index)) || isMirVector!(I, const(Index))) &&
-        isVector!(S, const(Index)) && isVector!(I, const(Index)) && isVector!(V, const(double)))
-{
-    return csr(vectorData!(const(Index))(starts), vectorData!(const(Index))(indices),
-        vectorData!(const(double))(values));
 }
 
 /// The values a variable may take within its bounds. For a binary variable,
@@ -275,49 +241,80 @@ LinearProgram linearProgram(return scope const(double)[] cost,
     assert(lp.sense == Sense.minimize && lp.offset == 0 && lp.integrality is null);
 }
 
-// A fully generic factory infers int[] for [0, 1]. Give each combination
-// of Mir inputs its own signature so D can type every other argument as
-// const(double)[] at the call site. Each set bit selects one Mir vector.
-// Integrality has its own element type and needs no additional combinations.
-private enum linearVectors = ["cost", "colLower", "colUpper", "rowLower", "rowUpper"];
+// D infers int[] for [0, 1] and void[] for [] in a generic parameter.
+// Keep a typed slice at every D position and deduce only the Mir arguments.
+// Each set bit selects one Mir vector. Mask zero is the ordinary overload
+// above, which also does the final construction for every mixed call.
+//
+// Keep these names in parameter order. The tests in example/mir/source/factories.d
+// exercise every combination independently of these lists.
+private enum linearVectors = ["cost", "colLower", "colUpper", "rowLower", "rowUpper", "integrality"];
+private enum sparseVectors = ["starts", "indices", "values"];
 
-private string linearOverload(size_t mask)
+private string modelOverload(string factory, const string[] vectors, size_t mask)
 {
-    string types, inputs, guard;
-    foreach (i, name; linearVectors)
+    string types, inputs, guard, args;
+    foreach (i, name; vectors)
     {
-        string type = "const(double)[]";
+        if (i)
+        {
+            inputs ~= ", ";
+            args ~= ", ";
+        }
+        if (name == "integrality")
+        {
+            inputs ~= q{return scope SparseMatrix matrix, Sense sense = Sense.minimize,
+                double offset = 0, };
+            args ~= "matrix, sense, offset, ";
+        }
+
+        string element = name == "starts" || name == "indices" ? "Index" :
+            name == "integrality" ? "VariableType" : "double";
         if (mask & (1 << i))
         {
-            type = name ~ "T";
-            types ~= type ~ ", ";
-            guard ~= "isMirSlice!" ~ type ~ " && ";
+            string type = name ~ "T";
+            if (types.length)
+            {
+                types ~= ", ";
+                guard ~= " && ";
+            }
+            types ~= type;
+            guard ~= "isMirSlice!" ~ type;
+            inputs ~= "return scope " ~ type ~ " " ~ name;
+            // As in solveBuffers, the type is unknown while deducing an omitted
+            // argument. After deduction the default must be valid for a Mir slice.
+            if (name == "integrality")
+                inputs ~= q{ = mixin(is(integralityT) ? "integralityT.init" : "null")};
+            args ~= "modelData!(" ~ element ~ ", \"" ~ name ~ "\")(" ~ name ~ ")";
         }
-        inputs ~= "return scope " ~ type ~ " " ~ name ~ ", ";
+        else
+        {
+            inputs ~= "return scope const(" ~ element ~ ")[] " ~ name;
+            if (name == "integrality") inputs ~= " = null";
+            args ~= name;
+        }
     }
-    return "auto linearProgram(" ~ types ~ "I)(" ~ inputs ~
-        q{return scope SparseMatrix matrix, Sense sense = Sense.minimize,
-          double offset = 0, return scope I integrality = mixin(is(I) ? "I.init" : "null")} ~
-        ") @safe pure nothrow @nogc if (" ~ guard ~ "isVector!(I, const(VariableType))) " ~
-        q{{
-            return LinearProgram(modelData!"cost"(cost), modelData!"colLower"(colLower),
-                modelData!"colUpper"(colUpper), modelData!"rowLower"(rowLower),
-                modelData!"rowUpper"(rowUpper), matrix, sense, offset,
-                vectorData!(const(VariableType))(integrality));
-        }};
+    return "auto " ~ factory ~ "(" ~ types ~ ")(" ~ inputs ~
+        ") @safe pure nothrow @nogc if (" ~ guard ~ ") { return " ~ factory ~ "(" ~ args ~ "); }";
 }
 
 // Check the selected view here so an invalid Mir input produces one message
 // naming the parameter instead of a list of candidate overloads.
-private auto modelData(string name, V)(return scope V v) @safe pure nothrow @nogc
+private auto modelData(T, string name, V)(return scope V v) @safe pure nothrow @nogc
 {
-    static assert(isVector!(V, const(double)), name ~
-        " must be a contiguous one-dimensional vector of doubles, got " ~ V.stringof);
-    return vectorData!(const(double))(v);
+    static assert(isMirVector!(V, const(T)), name ~
+        " must be a contiguous one-dimensional vector of " ~ T.stringof ~ ", got " ~ V.stringof);
+    return vectorData!(const(T))(v);
 }
 
-static foreach (mask; 0 .. (1 << linearVectors.length))
-    mixin(linearOverload(mask));
+static foreach (mask; 1 .. (1 << linearVectors.length))
+    mixin(modelOverload("linearProgram", linearVectors, mask));
+
+static foreach (mask; 1 .. (1 << sparseVectors.length))
+{
+    mixin(modelOverload("csc", sparseVectors, mask));
+    mixin(modelOverload("csr", sparseVectors, mask));
+}
 
 /// A continuous convex quadratic minimization problem.
 ///

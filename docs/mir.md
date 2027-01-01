@@ -84,9 +84,14 @@ D creates a `double[]` for that argument. If you store it in a variable
 first, declare `double[] upper = [4, 2];`. With `auto upper = [4, 2];`,
 D infers `int[]` and the factory cannot borrow it as doubles.
 
-For mixed sparse indices, declare both index arrays with `Index` to match
-the installed HiGHS build. Pass a static D array as `array[]` to borrow
-its storage.
+The sparse factories also infer the right types for literals. For
+example, `csr(offsets[].sliced, [0, 1], [1, 1])` uses the installed
+HiGHS index width for the column numbers and doubles for the coefficients.
+Declare stored offsets and indices with `Index`. Pass a static D array as
+`array[]` to borrow its storage.
+
+For a continuous model, omit `integrality` or pass `null` or `[]`.
+For integer variables, supply one `VariableType` per column.
 
 To collect several vectors, replace the second `solveInto` call above
 with the following code. You can name the buffers in any order and
