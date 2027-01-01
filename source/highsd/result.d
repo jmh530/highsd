@@ -14,6 +14,7 @@ module highsd.result;
 
 import c = highsd.raw;
 import highsd : Index;
+import highsd.model : isVector, vectorData;
 import core.attribute : mustuse;
 
 /// Mathematical outcome or stopping reason, separate from API success.
@@ -196,4 +197,39 @@ struct SolveBuffers
     auto info = solver.solveInto(SolveBuffers.init);
     assert(info.modelStatus == ModelStatus.optimal && info.hasPrimal);
     assert(info.objective == 6);
+}
+
+// Deduce all four types from the arguments. Default template types can bind
+// too early when a later named argument precedes an omitted one. During
+// deduction an omitted value is null. Once the type is known its default
+// must also work for Mir vectors, which cannot accept null.
+/// Select output vectors using writable D slices or contiguous Mir vectors
+/// of doubles. Omit a vector to skip it. `SolveBuffers` describes the required
+/// lengths and alignment. Give the solver exclusive use during `solveInto`.
+/// Keep the backing arrays alive through every use of the returned buffers.
+/// Never return buffers backed by a local stack array.
+/// Named buffers can appear in any order.
+SolveBuffers solveBuffers(X, R, Y, D)(
+    return scope X colValue = mixin(is(X) ? "X.init" : "null"),
+    return scope R rowValue = mixin(is(R) ? "R.init" : "null"),
+    return scope Y colDual = mixin(is(Y) ? "Y.init" : "null"),
+    return scope D rowDual = mixin(is(D) ? "D.init" : "null"))
+    @safe pure nothrow @nogc
+    if (isVector!(X, double) && isVector!(R, double) &&
+        isVector!(Y, double) && isVector!(D, double))
+{
+    return SolveBuffers(vectorData!double(colValue), vectorData!double(rowValue),
+        vectorData!double(colDual), vectorData!double(rowDual));
+}
+
+/// Request variable values and row duals in two separate arrays.
+@safe pure nothrow @nogc unittest
+{
+    import highsd;
+    double[2] x;
+    double[1] dual;
+    auto buffers = solveBuffers(rowDual: dual[], colValue: x[]);
+    assert(buffers.colValue is x[] && buffers.rowDual is dual[]);
+    assert(buffers.rowValue is null && buffers.colDual is null);
+    assert(solveBuffers() == SolveBuffers.init);
 }

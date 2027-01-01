@@ -49,7 +49,7 @@ jobs:
           export C_INCLUDE_PATH="$headers:$PWD/build/highs-config"
           dub run ddoc-site@0.3.0 --compiler="$dmd" -- build --output build/site \
             --compiler "$dmd" --import "$headers/interfaces"
-          for page in index native guide benchmarks highsd highsd.{model,solver,result,status,raw} changelog release preview; do
+          for page in index native guide mir benchmarks highsd highsd.{model,solver,result,status,raw} changelog release preview; do
             test -s "build/site/$page.html"
           done
           test -s build/site/index.js

@@ -11,6 +11,7 @@
     "guides": [
         { "path": "docs/native.md", "title": "Install HiGHS", "icon": "terminal" },
         { "path": "docs/guide.md", "title": "Models and solutions", "icon": "layers" },
+        { "path": "docs/mir.md", "title": "Mir ndslices", "icon": "plug" },
         { "path": "benchmarks/README.md", "title": "Benchmarks", "slug": "benchmarks", "icon": "wave" }
     ],
     "api": [

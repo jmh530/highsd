@@ -12,6 +12,44 @@ import highsd.status;
 import c = highsd.raw;
 import std.math : isFinite;
 
+// Resolve the optional import only for Mir slices. Restrict the adapter to
+// one-dimensional, pointer-backed storage. A contiguous matrix is not a vector.
+private template isMirSlice(V)
+{
+    import std.traits : moduleName;
+
+    static if (is(V == S!Args, alias S, Args...) && moduleName!S == "mir.ndslice.slice")
+    {
+        import mir.ndslice.slice : Slice;
+        import std.traits : isInstanceOf;
+
+        enum isMirSlice = isInstanceOf!(Slice, V);
+    }
+    else enum isMirSlice = false;
+}
+
+package template isMirVector(V, T)
+{
+    static if (isMirSlice!V)
+    {
+        import mir.ndslice.slice : Contiguous;
+        enum isMirVector = V.N == 1 && V.kind == Contiguous &&
+            is(V.Iterator == P*, P) && is(typeof(V.init.field) : T[]);
+    }
+    else enum isMirVector = false;
+}
+
+// Never slice a static array passed by value. It would be a local copy.
+package enum isVector(V, T) = is(V == typeof(null)) ||
+    (is(V == E[], E) && is(V : T[])) || isMirVector!(V, T);
+
+package T[] vectorData(T, V)(return scope V values) @safe pure nothrow @nogc
+    if (isVector!(V, T))
+{
+    static if (isMirVector!(V, T)) return values.field;
+    else return values;
+}
+
 /// Objective sense. The default is minimization.
 enum Sense : Index
 {
@@ -55,6 +93,8 @@ struct SparseMatrix
 alias Csc = SparseMatrix;
 
 /// Describe a matrix by column without copying or validating its arrays.
+/// Mix D slices, array literals and contiguous Mir vectors. Use `Index` for
+/// stored offsets and indices, and `double` for stored coefficients.
 ///
 /// Params:
 ///     starts = Nondecreasing offsets of length one more than the column count.
@@ -78,6 +118,8 @@ SparseMatrix csc(return scope const(Index)[] starts, return scope const(Index)[]
 }
 
 /// Describe a constraint matrix by row without copying or validating its arrays.
+/// Mix D slices, array literals and contiguous Mir vectors. Use `Index` for
+/// stored offsets and indices, and `double` for stored coefficients.
 ///
 /// Params:
 ///     starts = Nondecreasing offsets of length one more than the row count.
@@ -170,6 +212,110 @@ struct LinearProgram
     assert(!result.hasDual);
 }
 
+/// Build a `LinearProgram` from D slices, array literals and contiguous
+/// Mir vectors in any combination. Supply doubles for costs and bounds
+/// and `VariableType` for integrality. Integer literals such as `[0, 1]`
+/// work alongside Mir vectors. Existing `int[]` arrays need conversion.
+///
+/// Keep the borrowed storage alive and unchanged through the load or
+/// one-shot solve. For a model with only variable bounds, pass null row
+/// bounds and a sparse matrix with no rows. The solver validates the
+/// model when loading it. Use `validate` for a separate check.
+LinearProgram linearProgram(return scope const(double)[] cost,
+    return scope const(double)[] colLower, return scope const(double)[] colUpper,
+    return scope const(double)[] rowLower, return scope const(double)[] rowUpper,
+    return scope SparseMatrix matrix, Sense sense = Sense.minimize, double offset = 0,
+    return scope const(VariableType)[] integrality = null) @safe pure nothrow @nogc
+{
+    return LinearProgram(cost, colLower, colUpper, rowLower, rowUpper,
+        matrix, sense, offset, integrality);
+}
+
+/// Build the linear part of a quadratic model from borrowed D slices.
+@safe pure nothrow @nogc unittest
+{
+    double[2] cost = [-4, -5], lower = [0, 0], upper = [5, 5];
+    Index[3] starts = [0, 0, 0];
+    auto lp = linearProgram(cost[], lower[], upper[], null, null, csc(starts[], null, null));
+    assert(lp.cost is cost[] && lp.colUpper is upper[]);
+    assert(lp.sense == Sense.minimize && lp.offset == 0 && lp.integrality is null);
+}
+
+// D infers int[] for [0, 1] and void[] for [] in a generic parameter.
+// Keep a typed slice at every D position and deduce only the Mir arguments.
+// Each set bit selects one Mir vector. Mask zero is the ordinary overload
+// above, which also does the final construction for every mixed call.
+//
+// Keep these names in parameter order. The tests in example/mir/source/factories.d
+// exercise every combination independently of these lists.
+private enum linearVectors = ["cost", "colLower", "colUpper", "rowLower", "rowUpper", "integrality"];
+private enum sparseVectors = ["starts", "indices", "values"];
+
+private string modelOverload(string factory, const string[] vectors, size_t mask)
+{
+    string types, inputs, guard, args;
+    foreach (i, name; vectors)
+    {
+        if (i)
+        {
+            inputs ~= ", ";
+            args ~= ", ";
+        }
+        if (name == "integrality")
+        {
+            inputs ~= q{return scope SparseMatrix matrix, Sense sense = Sense.minimize,
+                double offset = 0, };
+            args ~= "matrix, sense, offset, ";
+        }
+
+        string element = name == "starts" || name == "indices" ? "Index" :
+            name == "integrality" ? "VariableType" : "double";
+        if (mask & (1 << i))
+        {
+            string type = name ~ "T";
+            if (types.length)
+            {
+                types ~= ", ";
+                guard ~= " && ";
+            }
+            types ~= type;
+            guard ~= "isMirSlice!" ~ type;
+            inputs ~= "return scope " ~ type ~ " " ~ name;
+            // As in solveBuffers, the type is unknown while deducing an omitted
+            // argument. After deduction the default must be valid for a Mir slice.
+            if (name == "integrality")
+                inputs ~= q{ = mixin(is(integralityT) ? "integralityT.init" : "null")};
+            args ~= "modelData!(" ~ element ~ ", \"" ~ name ~ "\")(" ~ name ~ ")";
+        }
+        else
+        {
+            inputs ~= "return scope const(" ~ element ~ ")[] " ~ name;
+            if (name == "integrality") inputs ~= " = null";
+            args ~= name;
+        }
+    }
+    return "auto " ~ factory ~ "(" ~ types ~ ")(" ~ inputs ~
+        ") @safe pure nothrow @nogc if (" ~ guard ~ ") { return " ~ factory ~ "(" ~ args ~ "); }";
+}
+
+// Check the selected view here so an invalid Mir input produces one message
+// naming the parameter instead of a list of candidate overloads.
+private auto modelData(T, string name, V)(return scope V v) @safe pure nothrow @nogc
+{
+    static assert(isMirVector!(V, const(T)), name ~
+        " must be a contiguous one-dimensional vector of " ~ T.stringof ~ ", got " ~ V.stringof);
+    return vectorData!(const(T))(v);
+}
+
+static foreach (mask; 1 .. (1 << linearVectors.length))
+    mixin(modelOverload("linearProgram", linearVectors, mask));
+
+static foreach (mask; 1 .. (1 << sparseVectors.length))
+{
+    mixin(modelOverload("csc", sparseVectors, mask));
+    mixin(modelOverload("csr", sparseVectors, mask));
+}
+
 /// A continuous convex quadratic minimization problem.
 ///
 /// HiGHS minimizes `0.5 * x'Qx + cost' x + offset`. To represent a term
@@ -199,6 +345,14 @@ struct QuadraticProgram
     assert(result.modelStatus == ModelStatus.optimal && result.hasPrimal);
     assert(abs(result.colValue[0] - 1) < 1e-6 && abs(result.colValue[1] - 2) < 1e-6);
     assert(abs(result.objective + 7) < 1e-7);
+}
+
+/// Combine a continuous linear model and the lower triangle of a convex
+/// Hessian in CSC format. The returned `QuadraticProgram` borrows both inputs.
+QuadraticProgram quadraticProgram(return scope LinearProgram linear,
+    return scope SparseMatrix hessian) @safe pure nothrow @nogc
+{
+    return QuadraticProgram(linear, hessian);
 }
 
 package bool validBounds(double lo, double hi) @safe pure nothrow @nogc

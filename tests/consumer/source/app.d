@@ -164,7 +164,7 @@ private void checkReuse() @safe
     auto solver = move(source);
     enforce(!created.status.ok && !source.isOpen && solver.isOpen, "Owner transfer");
     enforce(source.trySolve().status.code == Code.invalidState, "Moved-from solver usable");
-    auto p = LinearProgram([1, 2], [0, 0], [1, 1], [0], [1.5],
+    auto p = linearProgram([1, 2], [0, 0], [1, 1], [0], [1.5],
         csc([0, 1, 2], [0, 0], [1, 1]), Sense.maximize,
         integrality: [VariableType.continuous, VariableType.integer]);
     solver.load(p);
@@ -172,7 +172,7 @@ private void checkReuse() @safe
     enforce(saved.hasPrimal && !saved.hasDual && abs(saved.objective - 2.5) < 1e-8,
         "Mixed binary solve");
     double[3] output = 91;
-    auto buffers = SolveBuffers(output[0 .. 2], output[1 .. 2]);
+    auto buffers = solveBuffers(colValue: output[0 .. 2], rowValue: output[1 .. 2]);
     enforce(!solver.trySolveInto(buffers).status.ok && output[0] == 91, "Overlapping buffers");
     enforce(!solver.tryChangeColBounds(size_t.max, 0, 1).ok, "Column index overflow");
     enforce(!solver.trySetPresolve("on\0off").ok, "Embedded NUL accepted");
@@ -181,7 +181,7 @@ private void checkReuse() @safe
     p.cost = [-4, -5];
     p.colUpper = [5, 5];
     p.rowUpper = [5];
-    auto qp = QuadraticProgram(p, csc([0, 2, 3], [0, 1, 1], [2, 1, 2]));
+    auto qp = quadraticProgram(p, csc([0, 2, 3], [0, 1, 1], [2, 1, 2]));
     solver.load(qp);
     enforce(solver.numCols == 2 && solver.numRows == 1, "Loaded dimensions");
     buffers.rowValue = output[2 .. 3];
@@ -242,6 +242,11 @@ void main(string[] args)
     checkReuse();
     checkLimit();
     static assert(is(Index == c.HighsInt));
+    alias MatrixFactory = SparseMatrix function(return scope const(Index)[],
+        return scope const(Index)[], return scope const(double)[]) @safe pure nothrow @nogc;
+    MatrixFactory byRow = &csr, byColumn = &csc;
+    enforce(byRow([0], null, null).format == MatrixFormat.csr &&
+        byColumn([0], null, null).format == MatrixFormat.csc, "Sparse factory pointers");
     static assert(__traits(compiles, () @safe {
         Solver solver;
         alias SetBounds = void delegate(size_t, double, double) @safe;
@@ -250,6 +255,8 @@ void main(string[] args)
         scope SetBounds row = &solver.changeRowBounds;
         scope TrySetBounds tryCol = &solver.tryChangeColBounds;
         scope TrySetBounds tryRow = &solver.tryChangeRowBounds;
+        scope SolveInfo delegate(SolveBuffers) @safe solve = &solver.solveInto;
+        scope Checked!SolveInfo delegate(SolveBuffers) @safe @nogc check = &solver.trySolveInto;
     }));
     static assert(!__traits(compiles, Solver(cast(void*) 1)));
     static assert(!__traits(compiles, () @safe { Solver s; auto state = s.tupleof[0]; }));

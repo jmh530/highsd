@@ -35,6 +35,43 @@ Keep the arrays alive through `solve(model)` or `solver.load(model)`.
 A [quadratic program](#quadratic-objective) pairs the same linear data
 with an n × n Hessian.
 
+You can also use `linearProgram` and `quadraticProgram` to build the same
+structs. The [factory examples](mir.md#mix-d-slices-and-mir-vectors)
+show how to combine D slices and Mir vectors. All factories work with D
+slices alone.
+
+### Borrowed storage
+
+Model and buffer factories return views into your arrays. Keep the model
+arrays alive and unchanged until `load` or the one-shot solve returns.
+Keep output arrays alive through every call that uses the buffers.
+Returning a view from a helper is safe only if the backing storage also
+outlives the helper.
+
+For example, this function returns a dangling reference. Its local
+array goes out of scope when the function returns.
+
+```d
+// Invalid even if the compiler accepts it.
+SolveBuffers badBuffers() @safe @nogc
+{
+    double[2] local;
+    return solveBuffers(colValue: local[]);
+}
+```
+
+Instead, keep the array with the caller and pass the view to the solver
+while the array is still in scope.
+
+```d
+double[2] point;
+auto info = solver.solveInto(solveBuffers(colValue: point[]));
+```
+
+With default compiler settings, `@safe` alone can accept the invalid
+example. Compile the **calling code** with `-preview=dip1000` to check
+these lifetimes. The same rules apply to Mir views over local arrays.
+
 ## Building the constraint matrix
 
 Use the same variable order for `cost`, `colLower`, `colUpper` and the
@@ -398,6 +435,16 @@ Increasing either lower bound by a small amount raises the minimum by
 
 ### Reuse a variable buffer
 
+If your application uses Mir, you can [pass a vector directly](mir.md).
+The new overloads leave ordinary `SolveBuffers` calls unchanged. If you
+take a delegate with `&solver.solveInto` or `&solver.trySolveInto`,
+specify its type even if you only use D arrays.
+
+```d
+scope SolveInfo delegate(SolveBuffers) @safe run = &solver.solveInto;
+scope Checked!SolveInfo delegate(SolveBuffers) @safe @nogc check = &solver.trySolveInto;
+```
+
 Minimize x subject to 0 ≤ x ≤ 4 and 2 ≤ x ≤ 3. Change the constraint
 to x = 3 and reuse the array that held the first solution.
 
@@ -445,6 +492,9 @@ separate solve. Run it from the checkout with
 the two quantities into the same array. Both functions are `@safe @nogc`.
 The last order exceeds total capacity. The call succeeds, but `hasPrimal`
 is false. Reading the array then would give the previous order's quantities.
+
+The [Mir example](mir.md) compares two price lists for the five-unit order.
+It writes the revised quantities into a row of a Mir matrix.
 
 ## Options
 
@@ -513,8 +563,18 @@ one `c.Highs_destroy(handle)`. A high-level solver manages its own handle.
 The [test workflow](../.github/workflows/test.yml) builds the standard
 HiGHS shared library on Windows and Ubuntu for both integer widths.
 It runs DMD and LDC, plus a Linux job for the minimum DMD version.
-The native build and compiler setup require network access. The DUB
-checks run with an empty cache and registry access disabled.
+The native build and compiler setup require network access. The core DUB
+checks start with an empty cache and run with registry access disabled.
+The Ubuntu jobs then run the [optional Mir example](mir.md) with registry
+access and a separate cache. The `dip1000` configuration also checks that
+returning views over local arrays fails to compile.
+
+```sh
+dub test --root=example/mir --compiler=dmd
+dub test --root=example/mir --config=dip1000 --compiler=dmd
+dub run --root=example/mir --build=release --compiler=dmd
+dub run --root=example/mir --config=dip1000 --build=release --compiler=dmd
+```
 
 From the checkout, choose an explicit compiler and a fresh `DUB_HOME` for
 each compiler and ABI. Run the commands below with DMD and LDC.
