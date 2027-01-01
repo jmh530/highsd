@@ -82,9 +82,11 @@ jobs:
           dub run --root=benchmarks/updates --build=release --compiler="$env:DC" --skip-registry=all
           dub build --build=docs --compiler="$env:DC" --skip-registry=all
       - name: Run the optional Mir example with registry access
-        if: matrix.os == 'ubuntu-24.04' && matrix.highsint64 == 'ON'
+        if: matrix.os == 'ubuntu-24.04'
         env:
           DUB_HOME: ${{ runner.temp }}/dub-mir
         run: |
           dub test --root=example/mir --compiler="$DC"
+          dub test --root=example/mir --config=dip1000 --compiler="$DC"
           dub run --root=example/mir --build=release --compiler="$DC"
+          dub run --root=example/mir --config=dip1000 --build=release --compiler="$DC"

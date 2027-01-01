@@ -206,6 +206,8 @@ struct SolveBuffers
 /// Select output vectors using writable D slices or contiguous Mir vectors
 /// of doubles. Omit a vector to skip it. `SolveBuffers` describes the required
 /// lengths and alignment. Give the solver exclusive use during `solveInto`.
+/// Keep the backing arrays alive through every use of the returned buffers.
+/// Never return buffers backed by a local stack array.
 /// Named buffers can appear in any order.
 SolveBuffers solveBuffers(X, R, Y, D)(
     return scope X colValue = mixin(is(X) ? "X.init" : "null"),

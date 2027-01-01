@@ -1,8 +1,18 @@
 {
     "name": "highsd-mir-example",
+    "targetType": "executable",
+    "mainSourceFile": "source/app.d",
     "targetPath": "build",
     "dependencies": {
         "highsd": {"path": "../.."},
         "mir-algorithm": "~>3.22.5"
-    }
+    },
+    "configurations": [
+        {"name": "example"},
+        {
+            "name": "dip1000",
+            "versions": ["HighsdCheckLifetimes"],
+            "dflags": ["-preview=dip1000"]
+        }
+    ]
 }

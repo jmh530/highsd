@@ -45,12 +45,12 @@ void main() @safe
     auto orders = storage[].sliced(2, 2);
     auto first = solver.solveInto(orders[0]);
     if (first.hasPrimal)
-        writeln("First order ", orders[0], " costs ", first.objective);
+        writeln("First order [", orders[0, 0], ", ", orders[0, 1], "] costs ", first.objective);
 
     solver.changeColCosts(0, prices[1]);
     auto revised = solver.solveInto(orders[1]);
     if (revised.hasPrimal)
-        writeln("Revised order ", orders[1], " costs ", revised.objective);
+        writeln("Revised order [", orders[1, 0], ", ", orders[1, 1], "] costs ", revised.objective);
 }
 ```
 
@@ -66,8 +66,9 @@ To update it, pass the first column index and the new costs to
 
 ## Mix D slices and Mir vectors
 
-Each factory returns the usual highsd struct. No factory copies the
-elements or retains a Mir object.
+Each factory returns the usual highsd struct. It [borrows the backing
+arrays](guide.md#borrowed-storage) without copying the elements or
+retaining a Mir object.
 
 | Call | Result | Inputs |
 | --- | --- | --- |
